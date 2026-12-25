@@ -1,0 +1,765 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::sync::mpsc::UnboundedSender;
+
+use crate::api;
+use crate::events::{BgMsg, InstallOutcome};
+use crate::java;
+use crate::log;
+use crate::model::{AppConfig, Server};
+use crate::paths::Paths;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
+
+#[derive(Clone)]
+pub struct Reporter {
+    tx: UnboundedSender<BgMsg>,
+    ctx: egui::Context,
+}
+
+impl Reporter {
+    pub fn new(tx: UnboundedSender<BgMsg>, ctx: egui::Context) -> Self {
+        Self { tx, ctx }
+    }
+
+    pub fn progress(&self, line: impl Into<String>, percent: Option<f32>) {
+        let _ = self.tx.send(BgMsg::InstallProgress {
+            line: line.into(),
+            percent,
+        });
+        self.ctx.request_repaint();
+    }
+}
+
+pub async fn install_server(
+    client: &reqwest::Client,
+    config: &AppConfig,
+    server: &Server,
+    reporter: &Reporter,
+    cancel: Arc<AtomicBool>,
+) -> Result<InstallOutcome, String> {
+    let dir = PathBuf::from(&server.path);
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("cannot create server folder: {e}"))?;
+
+    let outcome = match server.loader_type() {
+        crate::model::ModLoaderType::Vanilla => {
+            install_vanilla(client, config, server, &dir, reporter, &cancel).await?
+        }
+        crate::model::ModLoaderType::Paper => {
+            install_paper(client, server, &dir, reporter, &cancel).await?
+        }
+        crate::model::ModLoaderType::Fabric => {
+            install_fabric(client, server, &dir, reporter, &cancel).await?
+        }
+        crate::model::ModLoaderType::Quilt => {
+            install_quilt(client, config, server, &dir, reporter, &cancel).await?
+        }
+        crate::model::ModLoaderType::Forge => {
+            install_forge(client, config, server, &dir, reporter, &cancel).await?
+        }
+        crate::model::ModLoaderType::NeoForge => {
+            install_neoforge(client, config, server, &dir, reporter, &cancel).await?
+        }
+    };
+
+    write_eula(&dir)?;
+    reporter.progress("Installation complete", Some(100.0));
+    log::info(
+        "installer",
+        format!("installed {} for {}", server.loader_type().display_name(), server.name),
+    );
+    Ok(outcome)
+}
+
+fn write_eula(dir: &Path) -> Result<(), String> {
+    let date = chrono::Local::now().format("%a %b %d %H:%M:%S %Z %Y");
+    let content = format!(
+        "#By changing the setting below to TRUE you are indicating your agreement to our EULA (https://aka.ms/MinecraftEULA).\n#{} \neula=true\n",
+        date
+    );
+    fs::write(dir.join("eula.txt"), content).map_err(|e| format!("cannot write eula.txt: {e}"))
+}
+
+async fn download_range(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    start: f32,
+    end: f32,
+    label: &str,
+    reporter: &Reporter,
+    cancel: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    let rep = reporter.clone();
+    let label = label.to_string();
+    let mut last = -2.0f32;
+    let res = api::download_file(
+        client,
+        url,
+        dest,
+        move |done, total| {
+            if let Some(total) = total.filter(|t| *t > 0) {
+                let pct = done as f32 / total as f32;
+                let mapped = start + (end - start) * pct;
+                if (mapped - last).abs() >= 1.0 {
+                    last = mapped;
+                    rep.progress(format!("{label} ({:.0}%)", pct * 100.0), Some(mapped));
+                }
+            }
+        },
+        cancel,
+    )
+    .await;
+    if let Err(e) = &res {
+        if e != "err_install_cancelled" {
+            log::warn("installer", format!("download {url} failed: {e}"));
+        }
+    }
+    res
+}
+
+async fn download_first(
+    client: &reqwest::Client,
+    urls: &[String],
+    dest: &Path,
+    start: f32,
+    end: f32,
+    label: &str,
+    reporter: &Reporter,
+    cancel: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    let mut last_err = String::from("err_download_failed");
+    for url in urls {
+        match download_range(client, url, dest, start, end, label, reporter, cancel).await {
+            Ok(()) => return Ok(()),
+            Err(e) if e == "err_install_cancelled" => return Err(e),
+            Err(e) => last_err = e,
+        }
+    }
+    Err(last_err)
+}
+
+async fn install_vanilla(
+    client: &reqwest::Client,
+    config: &AppConfig,
+    server: &Server,
+    dir: &Path,
+    reporter: &Reporter,
+    cancel: &Arc<AtomicBool>,
+) -> Result<InstallOutcome, String> {
+    reporter.progress("Fetching Minecraft version list...", Some(2.0));
+    let versions = api::fetch_mc_versions(client, config.download_source).await?;
+    let entry = versions
+        .iter()
+        .find(|v| v.id == server.mc_version)
+        .ok_or_else(|| "err_version_not_found".to_string())?;
+    reporter.progress("Fetching version details...", Some(8.0));
+    let url = api::fetch_vanilla_server_url(client, &entry.url).await?;
+    download_range(
+        client,
+        &url,
+        &dir.join("server.jar"),
+        10.0,
+        95.0,
+        "Downloading server.jar",
+        reporter,
+        cancel,
+    )
+    .await?;
+    Ok(InstallOutcome::default())
+}
+
+async fn install_paper(
+    client: &reqwest::Client,
+    server: &Server,
+    dir: &Path,
+    reporter: &Reporter,
+    cancel: &Arc<AtomicBool>,
+) -> Result<InstallOutcome, String> {
+    reporter.progress("Fetching Paper builds...", Some(5.0));
+    let builds = api::fetch_paper_builds(client, &server.mc_version).await?;
+    if builds.is_empty() {
+        return Err("err_version_not_found".to_string());
+    }
+    let chosen = if let Some(lv) = server
+        .mod_loader
+        .loader_version
+        .as_deref()
+        .filter(|v| !v.trim().is_empty())
+    {
+        let wanted: String = lv
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        builds
+            .iter()
+            .find(|b| b.id == wanted || b.id == lv.trim())
+            .cloned()
+    } else {
+        None
+    }
+    .or_else(|| builds.iter().find(|b| b.channel.eq_ignore_ascii_case("STABLE")).cloned())
+    .or_else(|| builds.first().cloned())
+    .ok_or_else(|| "err_version_not_found".to_string())?;
+
+    download_range(
+        client,
+        &chosen.url,
+        &dir.join("server.jar"),
+        10.0,
+        95.0,
+        "Downloading server.jar",
+        reporter,
+        cancel,
+    )
+    .await?;
+    Ok(InstallOutcome {
+        server_build: Some(chosen.id.clone()),
+        loader_version: Some(chosen.id),
+    })
+}
+
+async fn install_fabric(
+    client: &reqwest::Client,
+    server: &Server,
+    dir: &Path,
+    reporter: &Reporter,
+    cancel: &Arc<AtomicBool>,
+) -> Result<InstallOutcome, String> {
+    let loader = match server
+        .mod_loader
+        .loader_version
+        .as_deref()
+        .filter(|v| !v.trim().is_empty())
+    {
+        Some(v) => v.to_string(),
+        None => {
+            reporter.progress("Fetching Fabric loader versions...", Some(5.0));
+            api::fetch_fabric_loaders(client, &server.mc_version)
+                .await?
+                .into_iter()
+                .next()
+                .ok_or_else(|| "err_version_not_found".to_string())?
+        }
+    };
+    reporter.progress("Fetching Fabric installer version...", Some(10.0));
+    let installer = api::fetch_fabric_installer(client).await?;
+    let urls = vec![
+        api::fabric_server_jar_url(&server.mc_version, &loader, &installer),
+        api::fabric_server_jar_url_bmcl(&server.mc_version, &loader, &installer),
+    ];
+    download_first(
+        client,
+        &urls,
+        &dir.join("fabric-server-launch.jar"),
+        15.0,
+        95.0,
+        "Downloading fabric-server-launch.jar",
+        reporter,
+        cancel,
+    )
+    .await?;
+    Ok(InstallOutcome {
+        server_build: None,
+        loader_version: Some(loader),
+    })
+}
+
+async fn install_quilt(
+    client: &reqwest::Client,
+    config: &AppConfig,
+    server: &Server,
+    dir: &Path,
+    reporter: &Reporter,
+    cancel: &Arc<AtomicBool>,
+) -> Result<InstallOutcome, String> {
+    reporter.progress("Fetching Quilt installer...", Some(3.0));
+    let (installer_url, _installer_version) = api::fetch_quilt_installer(client).await?;
+    let installer_path = Paths::get().downloads_dir().join("quilt-installer.jar");
+    download_range(
+        client,
+        &installer_url,
+        &installer_path,
+        5.0,
+        20.0,
+        "Downloading quilt-installer.jar",
+        reporter,
+        cancel,
+    )
+    .await?;
+
+    let java = java::default_java_executable(config);
+    let args = vec![
+        "-Dfile.encoding=UTF-8".to_string(),
+        "-jar".to_string(),
+        installer_path.to_string_lossy().to_string(),
+        "install".to_string(),
+        "server".to_string(),
+        server.mc_version.clone(),
+        "--download-server".to_string(),
+    ];
+    let result = run_java_process(&java, &args, dir, reporter, cancel).await?;
+    let _ = fs::remove_file(&installer_path);
+
+    // Quilt installs into `server\`; move the files up into the server folder.
+    let nested = dir.join("server");
+    if nested.is_dir() {
+        if let Ok(entries) = fs::read_dir(&nested) {
+            for entry in entries.flatten() {
+                let target = dir.join(entry.file_name());
+                let src = entry.path();
+                if target.exists() {
+                    if target.is_dir() {
+                        let _ = fs::remove_dir_all(&target);
+                    } else {
+                        let _ = fs::remove_file(&target);
+                    }
+                }
+                if fs::rename(&src, &target).is_err() {
+                    copy_recursive(&src, &target).map_err(|e| format!("failed to move Quilt files: {e}"))?;
+                    let _ = fs::remove_file(&src);
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&nested);
+    }
+
+    let has_quilt_jar = fs::read_dir(dir)
+        .ok()
+        .map(|rd| {
+            rd.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                n.starts_with("quilt-server-") && n.ends_with(".jar")
+            })
+        })
+        .unwrap_or(false);
+    if result.code != Some(0) && !result.success_marker && !has_quilt_jar {
+        return Err("err_installer_failed".to_string());
+    }
+    wait_for_files_stable(dir, 60).await;
+    Ok(InstallOutcome::default())
+}
+
+async fn resolve_forge_version(
+    client: &reqwest::Client,
+    mc: &str,
+    selected: Option<&str>,
+) -> Result<String, String> {
+    if let Some(v) = selected.filter(|v| !v.trim().is_empty()) {
+        return Ok(v.trim().to_string());
+    }
+    if let Some(v) = api::fetch_forge_promo(client, mc, true).await {
+        return Ok(v);
+    }
+    if let Some(v) = api::fetch_forge_promo(client, mc, false).await {
+        return Ok(v);
+    }
+    api::fetch_forge_versions(client, mc)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "err_version_not_found".to_string())
+}
+
+async fn install_forge(
+    client: &reqwest::Client,
+    config: &AppConfig,
+    server: &Server,
+    dir: &Path,
+    reporter: &Reporter,
+    cancel: &Arc<AtomicBool>,
+) -> Result<InstallOutcome, String> {
+    reporter.progress("Resolving Forge version...", Some(2.0));
+    let version = resolve_forge_version(
+        client,
+        &server.mc_version,
+        server.mod_loader.loader_version.as_deref(),
+    )
+    .await?;
+    let installer_path = Paths::get().downloads_dir().join("forge-installer.jar");
+    let urls = api::forge_installer_urls(&server.mc_version, &version);
+    download_first(
+        client,
+        &urls,
+        &installer_path,
+        5.0,
+        25.0,
+        "Downloading forge-installer.jar",
+        reporter,
+        cancel,
+    )
+    .await?;
+
+    let java = java::default_java_executable(config);
+    let args = vec![
+        "-Dfile.encoding=UTF-8".to_string(),
+        "-jar".to_string(),
+        installer_path.to_string_lossy().to_string(),
+        "--installServer".to_string(),
+    ];
+    let result = run_java_process(&java, &args, dir, reporter, cancel).await?;
+    let _ = fs::remove_file(&installer_path);
+
+    let has_forge = dir.join("run.bat").exists()
+        || dir.join("libraries").is_dir()
+        || fs::read_dir(dir)
+            .ok()
+            .map(|rd| {
+                rd.flatten().any(|e| {
+                    let n = e.file_name().to_string_lossy().to_lowercase();
+                    n.starts_with("forge-") && n.ends_with(".jar")
+                })
+            })
+            .unwrap_or(false);
+    if result.code != Some(0) && !result.success_marker && !has_forge {
+        return Err("err_installer_failed".to_string());
+    }
+
+    // Copy the universal jar to the server root for older Forge launches.
+    let lib_forge = dir
+        .join("libraries")
+        .join("net")
+        .join("minecraftforge")
+        .join("forge");
+    if let Some(universal) = find_file(&lib_forge, |n: &str| n.ends_with("-universal.jar")) {
+        let target = dir.join(format!("forge-{version}.jar"));
+        if let Err(e) = fs::copy(&universal, &target) {
+            log::warn("installer", format!("failed to copy universal jar: {e}"));
+        }
+    }
+    wait_for_files_stable(dir, 60).await;
+    Ok(InstallOutcome {
+        server_build: None,
+        loader_version: Some(version),
+    })
+}
+
+async fn resolve_neoforge_version(
+    client: &reqwest::Client,
+    mc: &str,
+    selected: Option<&str>,
+) -> Result<String, String> {
+    if let Some(v) = selected.filter(|v| !v.trim().is_empty()) {
+        return Ok(v.trim().to_string());
+    }
+    api::fetch_neoforge_versions(client, mc)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "err_version_not_found".to_string())
+}
+
+#[derive(serde::Serialize)]
+struct NeoForgeLaunch {
+    #[serde(rename = "ClassPath")]
+    class_path: String,
+    #[serde(rename = "MainClass")]
+    main_class: String,
+    #[serde(rename = "ArgsFile")]
+    args_file: Option<String>,
+}
+
+async fn install_neoforge(
+    client: &reqwest::Client,
+    config: &AppConfig,
+    server: &Server,
+    dir: &Path,
+    reporter: &Reporter,
+    cancel: &Arc<AtomicBool>,
+) -> Result<InstallOutcome, String> {
+    reporter.progress("Resolving NeoForge version...", Some(2.0));
+    let version = resolve_neoforge_version(
+        client,
+        &server.mc_version,
+        server.mod_loader.loader_version.as_deref(),
+    )
+    .await?;
+    let installer_path = Paths::get().downloads_dir().join("neoforge-installer.jar");
+    let urls = api::neoforge_installer_urls(&server.mc_version, &version);
+    download_first(
+        client,
+        &urls,
+        &installer_path,
+        5.0,
+        25.0,
+        "Downloading neoforge-installer.jar",
+        reporter,
+        cancel,
+    )
+    .await?;
+
+    let java = java::default_java_executable(config);
+    let args = vec![
+        "-Dfile.encoding=UTF-8".to_string(),
+        "-jar".to_string(),
+        installer_path.to_string_lossy().to_string(),
+        "--installServer".to_string(),
+    ];
+    let result = run_java_process(&java, &args, dir, reporter, cancel).await?;
+    let _ = fs::remove_file(&installer_path);
+
+    let has_neoforge = dir.join("run.bat").exists()
+        || dir.join("libraries").is_dir()
+        || fs::read_dir(dir)
+            .ok()
+            .map(|rd| {
+                rd.flatten().any(|e| {
+                    let n = e.file_name().to_string_lossy().to_lowercase();
+                    n.starts_with("neoforge-") && n.ends_with(".jar")
+                })
+            })
+            .unwrap_or(false);
+    if result.code != Some(0) && !result.success_marker && !has_neoforge {
+        return Err("err_installer_failed".to_string());
+    }
+
+    // Locate win_args.txt (or a universal jar fallback) and persist the launch description.
+    let mut args_rel: Option<String> = None;
+    for artifact in ["neoforge", "forge"] {
+        let base = dir.join("libraries").join("net").join("neoforged").join(artifact);
+        if let Some(found) = find_file(&base, |n: &str| n == "win_args.txt") {
+            if let Ok(rel) = found.strip_prefix(dir) {
+                args_rel = Some(rel.to_string_lossy().to_string());
+                break;
+            }
+        }
+    }
+    let (class_path, args_file) = if let Some(rel) = args_rel {
+        (rel, Some("win_args.txt".to_string()))
+    } else {
+        let mut fallback = None;
+        for artifact in ["neoforge", "forge"] {
+            let base = dir.join("libraries").join("net").join("neoforged").join(artifact);
+            if let Some(found) = find_file(&base, |n: &str| n.ends_with("-universal.jar")) {
+                if let Ok(rel) = found.strip_prefix(dir) {
+                    fallback = Some(rel.to_string_lossy().to_string());
+                    break;
+                }
+            }
+        }
+        let Some(rel) = fallback else {
+            return Err("err_installer_failed".to_string());
+        };
+        (rel, None)
+    };
+    let launch = NeoForgeLaunch {
+        class_path,
+        main_class: "net.neoforged.bootstrap.Bootstrap".to_string(),
+        args_file,
+    };
+    let json = serde_json::to_string_pretty(&launch)
+        .map_err(|e| format!("cannot serialize .neoforge-launch.json: {e}"))?;
+    fs::write(dir.join(".neoforge-launch.json"), json)
+        .map_err(|e| format!("cannot write .neoforge-launch.json: {e}"))?;
+
+    wait_for_files_stable(dir, 60).await;
+    Ok(InstallOutcome {
+        server_build: None,
+        loader_version: Some(version),
+    })
+}
+
+struct ProcessResult {
+    code: Option<i32>,
+    success_marker: bool,
+}
+
+async fn run_java_process(
+    java: &Path,
+    args: &[String],
+    cwd: &Path,
+    reporter: &Reporter,
+    cancel: &Arc<AtomicBool>,
+) -> Result<ProcessResult, String> {
+    let mut cmd = tokio::process::Command::new(java);
+    cmd.args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW);
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "err_java_not_found".to_string()
+        } else {
+            format!("failed to start Java: {e}")
+        }
+    })?;
+
+    let marker = Arc::new(AtomicBool::new(false));
+    let mut readers = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        readers.push(spawn_reader(stdout, reporter.clone(), marker.clone()));
+    }
+    if let Some(stderr) = child.stderr.take() {
+        readers.push(spawn_reader(stderr, reporter.clone(), marker.clone()));
+    }
+
+    let started = Instant::now();
+    let status = loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err("err_install_cancelled".to_string());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if started.elapsed() > INSTALL_TIMEOUT {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Err("err_install_timeout".to_string());
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(e) => {
+                let _ = child.kill().await;
+                return Err(format!("failed to wait for installer: {e}"));
+            }
+        }
+    };
+    for reader in readers {
+        let _ = reader.await;
+    }
+    Ok(ProcessResult {
+        code: status.code(),
+        success_marker: marker.load(Ordering::Relaxed),
+    })
+}
+
+fn spawn_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
+    pipe: R,
+    reporter: Reporter,
+    marker: Arc<AtomicBool>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(pipe).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let lower = line.to_lowercase();
+            if lower.contains("installed successfully") || lower.contains("successfully installed") {
+                marker.store(true, Ordering::Relaxed);
+            }
+            reporter.progress(line, None);
+        }
+    })
+}
+
+/// Waits until root jar files can be opened exclusively twice in a row (max `timeout_secs`).
+async fn wait_for_files_stable(dir: &Path, timeout_secs: u64) {
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    let mut stable = 0;
+    while Instant::now() < deadline {
+        let jars: Vec<PathBuf> = fs::read_dir(dir)
+            .ok()
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.extension()
+                            .and_then(|e| e.to_str())
+                            .map(|e| e.eq_ignore_ascii_case("jar"))
+                            .unwrap_or(false)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let all_free = !jars.is_empty()
+            && jars.iter().all(|p| {
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    fs::OpenOptions::new()
+                        .read(true)
+                        .share_mode(0)
+                        .open(p)
+                        .is_ok()
+                }
+                #[cfg(not(windows))]
+                {
+                    fs::File::open(p).is_ok()
+                }
+            });
+        if all_free {
+            stable += 1;
+            if stable >= 2 {
+                return;
+            }
+        } else {
+            stable = 0;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+fn find_file(dir: &Path, pred: impl Fn(&str) -> bool) -> Option<PathBuf> {
+    let mut stack = vec![dir.to_path_buf()];
+    let mut found = Vec::new();
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if pred(&name.to_lowercase()) {
+                    found.push(path);
+                }
+            }
+        }
+    }
+    found.sort();
+    found.pop()
+}
+
+fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if src.is_dir() {
+        fs::create_dir_all(dst)?;
+        for entry in fs::read_dir(src)? {
+            let entry = entry?;
+            copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+    } else {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(src, dst)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eula_written_with_true() {
+        let dir = std::env::temp_dir().join(format!("konserva-eula-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        write_eula(&dir).unwrap();
+        let text = fs::read_to_string(dir.join("eula.txt")).unwrap();
+        assert!(text.contains("eula=true"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn find_file_searches_recursively() {
+        let dir = std::env::temp_dir().join(format!("konserva-find-{}", std::process::id()));
+        let nested = dir.join("a").join("b");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("win_args.txt"), "x").unwrap();
+        let found = find_file(&dir, |n: &str| n == "win_args.txt");
+        assert!(found.is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
