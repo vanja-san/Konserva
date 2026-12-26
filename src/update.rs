@@ -173,6 +173,24 @@ fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn looks_like_zip(path: &Path) -> bool {
+    let mut magic = [0u8; 4];
+    File::open(path)
+        .and_then(|mut f| f.read_exact(&mut magic))
+        .is_ok()
+        && magic == *b"PK\x03\x04"
+}
+
+/// Accepts either a zip archive or a bare replacement executable.
+fn extract_update(archive: &Path, dest: &Path, exe_name: &OsStr) -> Result<(), String> {
+    if looks_like_zip(archive) {
+        return extract_zip(archive, dest);
+    }
+    fs::create_dir_all(dest).map_err(|e| format!("cannot create update folder: {e}"))?;
+    fs::copy(archive, dest.join(exe_name)).map_err(|e| format!("cannot stage executable: {e}"))?;
+    Ok(())
+}
+
 struct HelperArgs {
     parent_pid: u32,
     extracted: PathBuf,
@@ -366,7 +384,12 @@ pub async fn apply<F: FnMut(f32, String)>(
     }
 
     progress(88.0, "update_extracting".to_string());
-    if let Err(e) = extract_zip(&zip_path, &extracted) {
+    let app_exe = std::env::current_exe()
+        .map_err(|e| format!("cannot locate current executable: {e}"))?;
+    let exe_name = app_exe
+        .file_name()
+        .unwrap_or_else(|| OsStr::new("Konserva.exe"));
+    if let Err(e) = extract_update(&zip_path, &extracted, exe_name) {
         let _ = fs::remove_dir_all(&temp_dir);
         return Err(e);
     }
@@ -374,8 +397,6 @@ pub async fn apply<F: FnMut(f32, String)>(
     progress(96.0, "update_preparing_helper".to_string());
     let downloads = Paths::get().downloads_dir();
     let app_dir = Paths::get().root().to_path_buf();
-    let app_exe = std::env::current_exe()
-        .map_err(|e| format!("cannot locate current executable: {e}"))?;
     let helper_path = downloads.join(HELPER_EXE_NAME);
     if let Err(e) = fs::remove_file(&helper_path)
         && e.kind() != io::ErrorKind::NotFound
@@ -480,6 +501,25 @@ mod tests {
         assert_eq!(fs::read(app_dir.join("mods/lib.jar")).unwrap(), b"lib");
         assert_eq!(fs::read(app_dir.join("konserva.json")).unwrap(), b"keep");
         assert!(!app_dir.join("servers/evil.json").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn bare_executable_update_is_staged_under_app_name() {
+        let base = std::env::temp_dir().join(format!(
+            "konserva_update_bare_test_{}_{}",
+            std::process::id(),
+            chrono::Local::now().format("%H%M%S%.f")
+        ));
+        let archive = base.join("update.zip");
+        let dest = base.join("extracted");
+        fs::create_dir_all(&base).unwrap();
+        fs::write(&archive, b"MZnew-exe").unwrap();
+        extract_update(&archive, &dest, OsStr::new("Konserva.exe")).unwrap();
+        assert_eq!(
+            fs::read(dest.join("Konserva.exe")).unwrap(),
+            b"MZnew-exe"
+        );
         let _ = fs::remove_dir_all(&base);
     }
 
