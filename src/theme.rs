@@ -289,14 +289,58 @@ pub fn palette_for(mode: ThemeMode, mica: bool) -> Palette {
     if mica { pal.with_mica() } else { pal }
 }
 
-/// Reads the Windows accent color from `HKCU\Software\Microsoft\Windows\DWM`.
-/// The DWORD is stored as `0xAABBGGRR` (red in the lowest byte).
+/// Reads the current Windows accent color. Windows 11 26H2 does not keep
+/// `DWM\AccentColor` in sync with automatic accent selection, so prefer the
+/// Explorer accent palette (index 3 is the base accent) and keep DWM as fallback.
 pub fn system_accent_rgb() -> Option<(u8, u8, u8)> {
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::System::Registry::{
-            HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW,
+            HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RegGetValueW,
         };
+        let accent_key: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent\0"
+            .encode_utf16()
+            .collect();
+        let palette_name: Vec<u16> = "AccentPalette\0".encode_utf16().collect();
+        let mut palette = [0u8; 32];
+        let mut size = palette.len() as u32;
+        let status = RegGetValueW(
+            HKEY_CURRENT_USER,
+            accent_key.as_ptr(),
+            palette_name.as_ptr(),
+            RRF_RT_REG_BINARY,
+            std::ptr::null_mut(),
+            palette.as_mut_ptr() as *mut std::ffi::c_void,
+            &mut size,
+        );
+        if status == 0 && size >= 16 {
+            let r = palette[12];
+            let g = palette[13];
+            let b = palette[14];
+            if r != 0 || g != 0 || b != 0 {
+                return Some((r, g, b));
+            }
+        }
+
+        let menu_name: Vec<u16> = "AccentColorMenu\0".encode_utf16().collect();
+        let mut menu: u32 = 0;
+        let mut menu_size = std::mem::size_of::<u32>() as u32;
+        let status = RegGetValueW(
+            HKEY_CURRENT_USER,
+            accent_key.as_ptr(),
+            menu_name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            &mut menu as *mut u32 as *mut std::ffi::c_void,
+            &mut menu_size,
+        );
+        if status == 0 && menu != 0 {
+            let r = (menu & 0xFF) as u8;
+            let g = ((menu >> 8) & 0xFF) as u8;
+            let b = ((menu >> 16) & 0xFF) as u8;
+            return Some((r, g, b));
+        }
+
         let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\DWM\0"
             .encode_utf16()
             .collect();
