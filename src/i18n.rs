@@ -847,11 +847,11 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Переносить длинные строки консоли",
         ),
 
-        "settings_download" => ("Downloads", "Загрузки"),
-        "settings_download_source" => ("Download Source", "Источник загрузки"),
+        "settings_download" => ("Downloads", "Скачивание"),
+        "settings_download_source" => ("Download Source", "Источник скачивания"),
         "settings_download_source_desc" => (
-            "Server files source for Vanilla and Paper",
-            "Источник файлов сервера для Vanilla и Paper",
+            "Download source for all game files and mod loaders",
+            "Источник скачивания всех файлов игры и модлоадеров",
         ),
         "source_vanilla" => ("Mojang", "Mojang"),
         "source_bmcl" => ("BMCLAPI", "BMCLAPI"),
