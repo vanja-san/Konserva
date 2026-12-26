@@ -51,10 +51,6 @@ impl PropertiesDoc {
         Ok(doc)
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     pub fn file_existed(&self) -> bool {
         self.existed
     }
@@ -73,6 +69,11 @@ impl PropertiesDoc {
 
     pub fn set_value(&mut self, key: &str, value: String) {
         self.values.insert(key.to_string(), value);
+    }
+
+    /// Drops edited values so every field falls back to its schema default.
+    pub fn reset_to_defaults(&mut self) {
+        self.values.clear();
     }
 
     pub fn current_port(&self) -> Option<u16> {
@@ -172,10 +173,9 @@ mod tests {
     #[test]
     fn every_schema_key_exists_in_both_languages() {
         for section in sections() {
-            for key in [section.title_key] {
-                assert_ne!(t(Lang::En, key), "?", "missing EN for {key}");
-                assert_ne!(t(Lang::Ru, key), "?", "missing RU for {key}");
-            }
+            let key = section.title_key;
+            assert_ne!(t(Lang::En, key), "?", "missing EN for {key}");
+            assert_ne!(t(Lang::Ru, key), "?", "missing RU for {key}");
             for field in section.fields {
                 for key in [field.label_key, field.desc_key] {
                     assert_ne!(t(Lang::En, key), "?", "missing EN for {key}");
@@ -255,6 +255,25 @@ mod tests {
         std::fs::write(&path, "server-port=25599\n").unwrap();
         let doc = PropertiesDoc::load(&path).unwrap();
         assert_eq!(doc.current_port(), Some(25599));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reset_restores_schema_defaults() {
+        let dir = temp_dir("reset");
+        let path = dir.join("server.properties");
+        std::fs::write(&path, "server-port=25599\nmax-players=100\ncustom=1\n").unwrap();
+        let mut doc = PropertiesDoc::load(&path).unwrap();
+        assert_eq!(doc.current_port(), Some(25599));
+        doc.reset_to_defaults();
+        assert_eq!(doc.current_port(), Some(25565));
+        let max_players = field("max-players").unwrap();
+        assert_eq!(doc.value(max_players), "20");
+        doc.save().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("server-port=25565\n"));
+        assert!(text.contains("max-players=20\n"));
+        assert!(text.contains("custom=1\n"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

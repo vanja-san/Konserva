@@ -18,8 +18,6 @@ pub struct ModrinthVersion {
     #[serde(default)]
     pub version_number: String,
     #[serde(default)]
-    pub version_type: String,
-    #[serde(default)]
     pub game_versions: Vec<String>,
     #[serde(default)]
     pub date_published: Option<DateTime<FixedOffset>>,
@@ -58,8 +56,6 @@ pub struct ModrinthFile {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ModrinthHashes {
     #[serde(default)]
-    pub sha1: Option<String>,
-    #[serde(default)]
     pub sha512: Option<String>,
 }
 
@@ -67,8 +63,6 @@ pub struct ModrinthHashes {
 pub struct ModrinthProject {
     #[serde(default)]
     pub id: String,
-    #[serde(default)]
-    pub slug: String,
     #[serde(default)]
     pub title: String,
 }
@@ -127,30 +121,30 @@ async fn post_versions(
     url: &str,
     body: &Value,
     operation: &str,
-) -> HashMap<String, ModrinthVersion> {
+) -> Result<HashMap<String, ModrinthVersion>, String> {
     let Some(resp) = send_with_retry(operation, || client.post(url).json(body)).await else {
-        return HashMap::new();
+        return Err(format!("{operation}: request failed"));
     };
     let status = resp.status();
     if status == reqwest::StatusCode::GONE {
         log::warn("modrinth", "Modrinth API v2 is unavailable (410 Gone)");
-        return HashMap::new();
+        return Err("Modrinth API v2 is unavailable (410 Gone)".to_string());
     }
     if !status.is_success() {
         log::warn(
             "modrinth",
             format!("{operation}: HTTP {}", status.as_u16()),
         );
-        return HashMap::new();
+        return Err(format!("{operation}: HTTP {}", status.as_u16()));
     }
     match resp.json::<HashMap<String, ModrinthVersion>>().await {
-        Ok(map) => map
+        Ok(map) => Ok(map
             .into_iter()
             .map(|(hash, version)| (hash.to_ascii_lowercase(), version))
-            .collect(),
+            .collect()),
         Err(e) => {
             log::warn("modrinth", format!("{operation}: invalid JSON: {e}"));
-            HashMap::new()
+            Err(format!("{operation}: invalid JSON: {e}"))
         }
     }
 }
@@ -158,9 +152,9 @@ async fn post_versions(
 pub async fn get_current_versions(
     client: &reqwest::Client,
     hashes: &[String],
-) -> HashMap<String, ModrinthVersion> {
+) -> Result<HashMap<String, ModrinthVersion>, String> {
     if hashes.is_empty() {
-        return HashMap::new();
+        return Ok(HashMap::new());
     }
     let url = format!("{MODRINTH_API}/version_files");
     let body = json!({ "hashes": hashes, "algorithm": "sha512" });
@@ -173,9 +167,9 @@ pub async fn get_latest_versions(
     loaders: &[&str],
     game_version: &str,
     version_types: &[&str],
-) -> HashMap<String, ModrinthVersion> {
+) -> Result<HashMap<String, ModrinthVersion>, String> {
     if hashes.is_empty() {
-        return HashMap::new();
+        return Ok(HashMap::new());
     }
     let url = format!("{MODRINTH_API}/version_files/update");
     let body = json!({
@@ -352,7 +346,7 @@ mod tests {
     fn parses_project_list() {
         let json = r#"[{"id":"p1","slug":"sodium","title":"Sodium"}]"#;
         let projects: Vec<ModrinthProject> = serde_json::from_str(json).unwrap();
+        assert_eq!(projects[0].id, "p1");
         assert_eq!(projects[0].title, "Sodium");
-        assert_eq!(projects[0].slug, "sodium");
     }
 }

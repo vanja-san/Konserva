@@ -73,6 +73,10 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         // Status bar
         "status_servers" => ("Servers", "Серверы"),
         "status_running" => ("Running", "Запущено"),
+        "status_stopped" => ("Stopped", "Остановлен"),
+        "status_starting" => ("Starting...", "Запускается..."),
+        "status_stopping" => ("Stopping...", "Останавливается..."),
+        "status_error" => ("Error", "Ошибка"),
         "status_cpu" => ("CPU", "ЦП"),
         "status_memory" => ("Memory", "Память"),
         "status_java" => ("Java", "Java"),
@@ -82,6 +86,7 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
 
         // Create server screen
         "name" => ("Name", "Имя"),
+        "name_placeholder" => ("My Server", "Мой сервер"),
         "mc_version" => ("Minecraft Version", "Версия Minecraft"),
         "mod_loader" => ("Mod Loader", "Загрузчик модов"),
         "loader_version" => ("Loader Version", "Версия загрузчика"),
@@ -121,6 +126,10 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Вы уверены, что хотите удалить «{}»? Все файлы сервера будут удалены безвозвратно.",
         ),
         "server_deleted" => ("Server deleted", "Сервер удалён"),
+        "server_deleted_folder_kept" => (
+            "Server deleted, but its folder was kept: {}",
+            "Сервер удалён, но его папка сохранена: {}",
+        ),
         "server_created" => ("Server created", "Сервер создан"),
         "server_renamed" => ("Server renamed", "Сервер переименован"),
         "rename_server" => ("Rename Server", "Переименовать сервер"),
@@ -152,6 +161,7 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "err_folder_delete" => ("Failed to delete server folder", "Не удалось удалить папку сервера"),
         "err_folder_rename" => ("Failed to rename server folder", "Не удалось переименовать папку сервера"),
         "err_save_servers" => ("Failed to save servers list", "Не удалось сохранить список серверов"),
+        "err_save_config" => ("Failed to save settings", "Не удалось сохранить настройки"),
         "err_server_not_found" => ("Server not found", "Сервер не найден"),
         "err_invalid_version" => ("Invalid Minecraft version", "Некорректная версия Minecraft"),
         "err_open_folder" => ("Failed to open folder", "Не удалось открыть папку"),
@@ -170,12 +180,42 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Java not found. Install Java or configure it in Settings",
             "Java не найдена. Установите Java или укажите её в настройках",
         ),
+        "err_java_invalid" => (
+            "Selected file is not a valid Java executable",
+            "Выбранный файл не является Java",
+        ),
+        "err_java_already_added" => ("This Java is already added", "Эта Java уже добавлена"),
+        "err_network" => (
+            "Network error. Check your internet connection",
+            "Ошибка сети. Проверьте подключение к интернету",
+        ),
+        "err_server_response" => (
+            "Invalid response from server",
+            "Некорректный ответ сервера",
+        ),
+        "err_download_too_large" => (
+            "Download exceeds the size limit",
+            "Файл превышает допустимый размер",
+        ),
+        "err_download_corrupt" => (
+            "Downloaded file is corrupted",
+            "Скачанный файл повреждён",
+        ),
+        "err_install_files" => (
+            "Failed to write server files",
+            "Не удалось записать файлы сервера",
+        ),
+        "err_install_failed" => (
+            "Installation failed. See logs for details",
+            "Ошибка установки. Подробности в журнале",
+        ),
         "err_import_not_folder" => ("Selected path is not a folder", "Выбранный путь не является папкой"),
         "err_version_not_detected" => (
             "Could not detect Minecraft version in the folder",
             "Не удалось определить версию Minecraft в папке",
         ),
         "err_import_copy" => ("Failed to copy server files", "Не удалось скопировать файлы сервера"),
+        "err_import_failed" => ("Failed to import server", "Не удалось импортировать сервер"),
         "server_installed" => ("Server installed", "Сервер установлен"),
         "select_version" => ("Select version", "Выберите версию"),
         "cancelling" => ("Cancelling...", "Отмена..."),
@@ -535,6 +575,12 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "prop_load_error" => ("Error loading properties", "Ошибка загрузки свойств"),
         "prop_reset_btn" => ("Reset", "Сбросить"),
         "prop_reload" => ("Reload", "Перезагрузить"),
+        "prop_discard_title" => ("Discard Changes?", "Сбросить изменения?"),
+        "prop_discard_message" => (
+            "Unsaved changes to server.properties will be lost.",
+            "Несохранённые изменения server.properties будут потеряны.",
+        ),
+        "prop_discard_confirm" => ("Discard", "Сбросить"),
 
         "common_unknown" => ("Unknown", "Неизвестно"),
         "enable" => ("Enable", "Включить"),
@@ -610,6 +656,12 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Успешно обновлено {} мод(ов)",
         ),
         "mods_update_complete_single" => ("Mod updated", "Мод обновлён"),
+        "mods_update_confirm_title" => ("Stop and Update?", "Остановить и обновить?"),
+        "mods_update_confirm_message" => (
+            "The server is running. Stop it to install mod updates?",
+            "Сервер запущен. Остановить его для установки обновлений?",
+        ),
+        "mods_update_confirm_yes" => ("Stop & Update", "Остановить и обновить"),
         "mods_update_error" => ("Failed to update mods", "Не удалось обновить моды"),
         "err_mod_file_path_missing" => (
             "Mod file path not specified",
@@ -652,11 +704,65 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "update_preparing" => ("Preparing update...", "Подготовка обновления..."),
         "update_downloading" => ("Downloading update...", "Загрузка обновления..."),
         "update_extracting" => ("Extracting update...", "Распаковка обновления..."),
+        "update_verifying" => ("Verifying update...", "Проверка обновления..."),
+        "update_preparing_helper" => ("Preparing update helper...", "Подготовка установщика..."),
+        "update_launching_helper" => ("Launching update helper...", "Запуск установщика..."),
         "update_failed" => ("Update failed", "Ошибка обновления"),
+        "update_confirm_title" => ("Install Update", "Установка обновления"),
+        "update_confirm_message" => (
+            "Download and install the new version? The app will restart afterwards.",
+            "Скачать и установить новую версию? После установки приложение перезапустится.",
+        ),
+        "update_confirm_yes" => ("Update Now", "Обновить"),
+        "update_required_title" => ("Update Required", "Требуется обновление"),
+        "update_required_message" => (
+            "This update is required to continue using Konserva. Download and install it now?",
+            "Это обновление обязательно для дальнейшей работы Konserva. Скачать и установить его сейчас?",
+        ),
         "update_restarting" => (
             "Update ready. Restarting...",
             "Обновление готово. Перезапуск...",
         ),
+
+        // Installer progress
+        "installer_fetch_mc_list" => (
+            "Fetching Minecraft version list...",
+            "Получение списка версий Minecraft...",
+        ),
+        "installer_fetch_version_details" => (
+            "Fetching version details...",
+            "Получение данных о версии...",
+        ),
+        "installer_fetch_paper" => (
+            "Fetching Paper builds...",
+            "Получение сборок Paper...",
+        ),
+        "installer_fetch_fabric_loaders" => (
+            "Fetching Fabric loader versions...",
+            "Получение версий загрузчика Fabric...",
+        ),
+        "installer_fetch_fabric_installer" => (
+            "Fetching Fabric installer version...",
+            "Получение версии установщика Fabric...",
+        ),
+        "installer_fetch_quilt_installer" => (
+            "Fetching Quilt installer...",
+            "Получение установщика Quilt...",
+        ),
+        "installer_resolve_forge" => (
+            "Resolving Forge version...",
+            "Определение версии Forge...",
+        ),
+        "installer_resolve_neoforge" => (
+            "Resolving NeoForge version...",
+            "Определение версии NeoForge...",
+        ),
+        "installer_downloading_file" => ("Downloading {}...", "Загрузка {}..."),
+        "installer_downloading_percent" => (
+            "Downloading {}... ({}%)",
+            "Загрузка {}... ({}%)",
+        ),
+        "installer_complete" => ("Installation complete", "Установка завершена"),
 
         // App settings
         "settings_global" => ("General", "Общие"),
@@ -757,6 +863,7 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Автоматически проверять новые версии Konserva",
         ),
         "settings_check_mode" => ("Check Mode", "Режим проверки"),
+        "settings_check_off" => ("Off", "Выкл."),
         "settings_on_launch" => ("On Launch", "При запуске"),
         "settings_scheduled" => ("Scheduled", "По расписанию"),
         "settings_check_interval" => ("Check Interval", "Интервал проверки"),
@@ -816,6 +923,7 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Удалить все сохранённые копии модов этого сервера?",
         ),
         "mod_backup_clear_done" => ("Mod backups deleted", "Копии модов удалены"),
+        "mod_backup_clear_failed" => ("Failed to delete mod backups", "Не удалось удалить копии модов"),
         "ssettings_channel" => ("Update Channel", "Канал обновлений"),
         "ssettings_channel_desc" => (
             "Which mod versions to offer",
@@ -839,6 +947,7 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "По одному аргументу на строку, передаются в Java при запуске",
         ),
         "ssettings_upnp" => ("UPnP Port Forwarding", "Проброс порта UPnP"),
+        "err_upnp_failed" => ("UPnP port forwarding failed", "Ошибка проброса порта UPnP"),
         "ssettings_upnp_enable" => ("Enable UPnP", "Включить UPnP"),
         "ssettings_upnp_enable_desc" => (
             "Forward the server port on the router automatically",
@@ -904,6 +1013,15 @@ pub fn t(lang: Lang, key: &str) -> &'static str {
     }
 }
 
+/// Translates `key` or `key|details`; returns `None` for non-key errors.
+pub fn t_err(lang: Lang, err: &str) -> Option<String> {
+    let key = err.split('|').next().unwrap_or(err);
+    if !key.starts_with("err_") {
+        return None;
+    }
+    pair(key).map(|_| t(lang, key).to_string())
+}
+
 /// Replaces `{}` placeholders in the translated string, left to right.
 pub fn t_fmt(lang: Lang, key: &str, args: &[&str]) -> String {
     let mut out = t(lang, key).to_string();
@@ -932,5 +1050,70 @@ mod tests {
     fn format_replaces_placeholders() {
         assert_eq!(t_fmt(Lang::En, "search_placeholder", &[]), "Search...");
         assert_eq!(t_fmt(Lang::En, "unknown_key", &["x"]), "?");
+    }
+
+    fn collect_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_sources(&path, out);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    #[test]
+    fn every_literal_key_is_defined() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_sources(&root, &mut files);
+        let mut missing = Vec::new();
+        for path in files {
+            if path.file_name().and_then(|n| n.to_str()) == Some("i18n.rs") {
+                continue;
+            }
+            // Schema helpers are named `t` but take property keys; schema tests cover their i18n keys.
+            if path.file_name().and_then(|n| n.to_str()) == Some("schema.rs") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for marker in ["t(", "t_fmt(", "Note::key(", ".tr("] {
+                let mut offset = 0;
+                while let Some(found) = text[offset..].find(marker) {
+                    let pos = offset + found;
+                    offset = pos + marker.len();
+                    let prev = text[..pos].chars().next_back();
+                    if marker == "t(" && prev.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                        continue;
+                    }
+                    let rest = &text[offset..];
+                    let mut literal = None;
+                    for (i, c) in rest.char_indices() {
+                        if c == '"' {
+                            let body = &rest[i + 1..];
+                            if let Some(end) = body.find('"') {
+                                literal = Some(body[..end].to_string());
+                            }
+                            break;
+                        }
+                        if c == ')' || c == ';' {
+                            break;
+                        }
+                    }
+                    if let Some(key) = literal
+                        && pair(&key).is_none()
+                    {
+                        missing.push(format!("{}: {key}", path.display()));
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "undefined i18n keys:\n{}", missing.join("\n"));
     }
 }

@@ -9,10 +9,11 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api;
-use crate::events::{BgMsg, InstallOutcome};
+use crate::events::BgMsg;
+use crate::i18n::{Lang, t, t_fmt};
 use crate::java;
 use crate::log;
-use crate::model::{AppConfig, Server};
+use crate::model::{AppConfig, Server, validate_loader_version, validate_mc_version};
 use crate::paths::Paths;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -21,12 +22,13 @@ const INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
 #[derive(Clone)]
 pub struct Reporter {
     tx: UnboundedSender<BgMsg>,
-    ctx: egui::Context,
+    notify: crate::notify::Notify,
+    lang: Lang,
 }
 
 impl Reporter {
-    pub fn new(tx: UnboundedSender<BgMsg>, ctx: egui::Context) -> Self {
-        Self { tx, ctx }
+    pub fn new(tx: UnboundedSender<BgMsg>, notify: crate::notify::Notify, lang: Lang) -> Self {
+        Self { tx, notify, lang }
     }
 
     pub fn progress(&self, line: impl Into<String>, percent: Option<f32>) {
@@ -34,7 +36,11 @@ impl Reporter {
             line: line.into(),
             percent,
         });
-        self.ctx.request_repaint();
+        (self.notify)();
+    }
+
+    pub fn status(&self, key: &str, percent: Option<f32>) {
+        self.progress(t(self.lang, key), percent);
     }
 }
 
@@ -44,13 +50,22 @@ pub async fn install_server(
     server: &Server,
     reporter: &Reporter,
     cancel: Arc<AtomicBool>,
-) -> Result<InstallOutcome, String> {
+) -> Result<(), String> {
+    if !validate_mc_version(&server.mc_version) {
+        return Err("err_invalid_version".to_string());
+    }
+    if let Some(loader) = server.mod_loader.loader_version.as_deref() {
+        let loader = loader.trim();
+        if !loader.is_empty() && !validate_loader_version(loader) {
+            return Err("err_invalid_version".to_string());
+        }
+    }
     let dir = PathBuf::from(&server.path);
     tokio::fs::create_dir_all(&dir)
         .await
-        .map_err(|e| format!("cannot create server folder: {e}"))?;
+        .map_err(|e| format!("err_install_files|cannot create server folder: {e}"))?;
 
-    let outcome = match server.loader_type() {
+    match server.loader_type() {
         crate::model::ModLoaderType::Vanilla => {
             install_vanilla(client, config, server, &dir, reporter, &cancel).await?
         }
@@ -72,12 +87,12 @@ pub async fn install_server(
     };
 
     write_eula(&dir)?;
-    reporter.progress("Installation complete", Some(100.0));
+    reporter.status("installer_complete", Some(100.0));
     log::info(
         "installer",
         format!("installed {} for {}", server.loader_type().display_name(), server.name),
     );
-    Ok(outcome)
+    Ok(())
 }
 
 fn write_eula(dir: &Path) -> Result<(), String> {
@@ -86,21 +101,26 @@ fn write_eula(dir: &Path) -> Result<(), String> {
         "#By changing the setting below to TRUE you are indicating your agreement to our EULA (https://aka.ms/MinecraftEULA).\n#{} \neula=true\n",
         date
     );
-    fs::write(dir.join("eula.txt"), content).map_err(|e| format!("cannot write eula.txt: {e}"))
+    fs::write(dir.join("eula.txt"), content)
+        .map_err(|e| format!("err_install_files|cannot write eula.txt: {e}"))
 }
 
 async fn download_range(
     client: &reqwest::Client,
     url: &str,
     dest: &Path,
-    start: f32,
-    end: f32,
+    range: (f32, f32),
     label: &str,
     reporter: &Reporter,
     cancel: &Arc<AtomicBool>,
 ) -> Result<(), String> {
+    let (start, end) = range;
     let rep = reporter.clone();
     let label = label.to_string();
+    reporter.progress(
+        t_fmt(reporter.lang, "installer_downloading_file", &[&label]),
+        Some(start),
+    );
     let mut last = -2.0f32;
     let res = api::download_file(
         client,
@@ -112,17 +132,22 @@ async fn download_range(
                 let mapped = start + (end - start) * pct;
                 if (mapped - last).abs() >= 1.0 {
                     last = mapped;
-                    rep.progress(format!("{label} ({:.0}%)", pct * 100.0), Some(mapped));
+                    let text = t_fmt(
+                        rep.lang,
+                        "installer_downloading_percent",
+                        &[&label, &format!("{:.0}", pct * 100.0)],
+                    );
+                    rep.progress(text, Some(mapped));
                 }
             }
         },
         cancel,
     )
     .await;
-    if let Err(e) = &res {
-        if e != "err_install_cancelled" {
-            log::warn("installer", format!("download {url} failed: {e}"));
-        }
+    if let Err(e) = &res
+        && e != "err_install_cancelled"
+    {
+        log::warn("installer", format!("download {url} failed: {e}"));
     }
     res
 }
@@ -131,15 +156,14 @@ async fn download_first(
     client: &reqwest::Client,
     urls: &[String],
     dest: &Path,
-    start: f32,
-    end: f32,
+    range: (f32, f32),
     label: &str,
     reporter: &Reporter,
     cancel: &Arc<AtomicBool>,
 ) -> Result<(), String> {
     let mut last_err = String::from("err_download_failed");
     for url in urls {
-        match download_range(client, url, dest, start, end, label, reporter, cancel).await {
+        match download_range(client, url, dest, range, label, reporter, cancel).await {
             Ok(()) => return Ok(()),
             Err(e) if e == "err_install_cancelled" => return Err(e),
             Err(e) => last_err = e,
@@ -155,27 +179,34 @@ async fn install_vanilla(
     dir: &Path,
     reporter: &Reporter,
     cancel: &Arc<AtomicBool>,
-) -> Result<InstallOutcome, String> {
-    reporter.progress("Fetching Minecraft version list...", Some(2.0));
+) -> Result<(), String> {
+    reporter.status("installer_fetch_mc_list", Some(2.0));
     let versions = api::fetch_mc_versions(client, config.download_source).await?;
     let entry = versions
         .iter()
         .find(|v| v.id == server.mc_version)
         .ok_or_else(|| "err_version_not_found".to_string())?;
-    reporter.progress("Fetching version details...", Some(8.0));
-    let url = api::fetch_vanilla_server_url(client, &entry.url).await?;
+    reporter.status("installer_fetch_version_details", Some(8.0));
+    let dl = api::fetch_vanilla_server_download(client, &entry.url).await?;
+    if dl.size > api::MAX_DOWNLOAD_BYTES {
+        return Err("err_download_too_large|server download exceeds size limit".to_string());
+    }
+    let dest = dir.join("server.jar");
     download_range(
         client,
-        &url,
-        &dir.join("server.jar"),
-        10.0,
-        95.0,
-        "Downloading server.jar",
+        &dl.url,
+        &dest,
+        (10.0, 95.0),
+        "server.jar",
         reporter,
         cancel,
     )
     .await?;
-    Ok(InstallOutcome::default())
+    if let Err(e) = api::verify_file_sha1(&dest, &dl.sha1, Some(dl.size)).await {
+        let _ = tokio::fs::remove_file(&dest).await;
+        return Err(e);
+    }
+    Ok(())
 }
 
 async fn install_paper(
@@ -184,8 +215,8 @@ async fn install_paper(
     dir: &Path,
     reporter: &Reporter,
     cancel: &Arc<AtomicBool>,
-) -> Result<InstallOutcome, String> {
-    reporter.progress("Fetching Paper builds...", Some(5.0));
+) -> Result<(), String> {
+    reporter.status("installer_fetch_paper", Some(5.0));
     let builds = api::fetch_paper_builds(client, &server.mc_version).await?;
     if builds.is_empty() {
         return Err("err_version_not_found".to_string());
@@ -215,17 +246,13 @@ async fn install_paper(
         client,
         &chosen.url,
         &dir.join("server.jar"),
-        10.0,
-        95.0,
-        "Downloading server.jar",
+        (10.0, 95.0),
+        "server.jar",
         reporter,
         cancel,
     )
     .await?;
-    Ok(InstallOutcome {
-        server_build: Some(chosen.id.clone()),
-        loader_version: Some(chosen.id),
-    })
+    Ok(())
 }
 
 async fn install_fabric(
@@ -234,7 +261,7 @@ async fn install_fabric(
     dir: &Path,
     reporter: &Reporter,
     cancel: &Arc<AtomicBool>,
-) -> Result<InstallOutcome, String> {
+) -> Result<(), String> {
     let loader = match server
         .mod_loader
         .loader_version
@@ -243,7 +270,7 @@ async fn install_fabric(
     {
         Some(v) => v.to_string(),
         None => {
-            reporter.progress("Fetching Fabric loader versions...", Some(5.0));
+            reporter.status("installer_fetch_fabric_loaders", Some(5.0));
             api::fetch_fabric_loaders(client, &server.mc_version)
                 .await?
                 .into_iter()
@@ -251,8 +278,14 @@ async fn install_fabric(
                 .ok_or_else(|| "err_version_not_found".to_string())?
         }
     };
-    reporter.progress("Fetching Fabric installer version...", Some(10.0));
+    if !validate_loader_version(&loader) {
+        return Err("err_invalid_version".to_string());
+    }
+    reporter.status("installer_fetch_fabric_installer", Some(10.0));
     let installer = api::fetch_fabric_installer(client).await?;
+    if !validate_loader_version(&installer) {
+        return Err("err_invalid_version".to_string());
+    }
     let urls = vec![
         api::fabric_server_jar_url(&server.mc_version, &loader, &installer),
         api::fabric_server_jar_url_bmcl(&server.mc_version, &loader, &installer),
@@ -261,17 +294,13 @@ async fn install_fabric(
         client,
         &urls,
         &dir.join("fabric-server-launch.jar"),
-        15.0,
-        95.0,
-        "Downloading fabric-server-launch.jar",
+        (15.0, 95.0),
+        "fabric-server-launch.jar",
         reporter,
         cancel,
     )
     .await?;
-    Ok(InstallOutcome {
-        server_build: None,
-        loader_version: Some(loader),
-    })
+    Ok(())
 }
 
 async fn install_quilt(
@@ -281,23 +310,23 @@ async fn install_quilt(
     dir: &Path,
     reporter: &Reporter,
     cancel: &Arc<AtomicBool>,
-) -> Result<InstallOutcome, String> {
-    reporter.progress("Fetching Quilt installer...", Some(3.0));
+) -> Result<(), String> {
+    reporter.status("installer_fetch_quilt_installer", Some(3.0));
     let (installer_url, _installer_version) = api::fetch_quilt_installer(client).await?;
     let installer_path = Paths::get().downloads_dir().join("quilt-installer.jar");
     download_range(
         client,
         &installer_url,
         &installer_path,
-        5.0,
-        20.0,
-        "Downloading quilt-installer.jar",
+        (5.0, 20.0),
+        "quilt-installer.jar",
         reporter,
         cancel,
     )
     .await?;
 
-    let java = java::default_java_executable(config);
+    let required = java::required_java_major(&server.mc_version);
+    let java = java::executable_for_major(config, required);
     let args = vec![
         "-Dfile.encoding=UTF-8".to_string(),
         "-jar".to_string(),
@@ -317,17 +346,13 @@ async fn install_quilt(
             for entry in entries.flatten() {
                 let target = dir.join(entry.file_name());
                 let src = entry.path();
-                if target.exists() {
-                    if target.is_dir() {
-                        let _ = fs::remove_dir_all(&target);
-                    } else {
-                        let _ = fs::remove_file(&target);
-                    }
-                }
-                if fs::rename(&src, &target).is_err() {
-                    copy_recursive(&src, &target).map_err(|e| format!("failed to move Quilt files: {e}"))?;
-                    let _ = fs::remove_file(&src);
-                }
+                move_replace(&src, &target).map_err(|e| {
+                    format!(
+                        "err_install_files|failed to move Quilt files ({} -> {}): {e}",
+                        src.display(),
+                        target.display()
+                    )
+                })?;
             }
         }
         let _ = fs::remove_dir_all(&nested);
@@ -346,7 +371,7 @@ async fn install_quilt(
         return Err("err_installer_failed".to_string());
     }
     wait_for_files_stable(dir, 60).await;
-    Ok(InstallOutcome::default())
+    Ok(())
 }
 
 async fn resolve_forge_version(
@@ -355,18 +380,26 @@ async fn resolve_forge_version(
     selected: Option<&str>,
 ) -> Result<String, String> {
     if let Some(v) = selected.filter(|v| !v.trim().is_empty()) {
-        return Ok(v.trim().to_string());
+        let v = v.trim();
+        if !validate_loader_version(v) {
+            return Err("err_invalid_version".to_string());
+        }
+        return Ok(v.to_string());
     }
-    if let Some(v) = api::fetch_forge_promo(client, mc, true).await {
+    if let Some(v) = api::fetch_forge_promo(client, mc, true).await
+        && validate_loader_version(&v)
+    {
         return Ok(v);
     }
-    if let Some(v) = api::fetch_forge_promo(client, mc, false).await {
+    if let Some(v) = api::fetch_forge_promo(client, mc, false).await
+        && validate_loader_version(&v)
+    {
         return Ok(v);
     }
     api::fetch_forge_versions(client, mc)
         .await?
         .into_iter()
-        .next()
+        .find(|v| validate_loader_version(v))
         .ok_or_else(|| "err_version_not_found".to_string())
 }
 
@@ -377,8 +410,8 @@ async fn install_forge(
     dir: &Path,
     reporter: &Reporter,
     cancel: &Arc<AtomicBool>,
-) -> Result<InstallOutcome, String> {
-    reporter.progress("Resolving Forge version...", Some(2.0));
+) -> Result<(), String> {
+    reporter.status("installer_resolve_forge", Some(2.0));
     let version = resolve_forge_version(
         client,
         &server.mc_version,
@@ -391,15 +424,15 @@ async fn install_forge(
         client,
         &urls,
         &installer_path,
-        5.0,
-        25.0,
-        "Downloading forge-installer.jar",
+        (5.0, 25.0),
+        "forge-installer.jar",
         reporter,
         cancel,
     )
     .await?;
 
-    let java = java::default_java_executable(config);
+    let required = java::required_java_major(&server.mc_version);
+    let java = java::executable_for_major(config, required);
     let args = vec![
         "-Dfile.encoding=UTF-8".to_string(),
         "-jar".to_string(),
@@ -437,10 +470,7 @@ async fn install_forge(
         }
     }
     wait_for_files_stable(dir, 60).await;
-    Ok(InstallOutcome {
-        server_build: None,
-        loader_version: Some(version),
-    })
+    Ok(())
 }
 
 async fn resolve_neoforge_version(
@@ -449,12 +479,16 @@ async fn resolve_neoforge_version(
     selected: Option<&str>,
 ) -> Result<String, String> {
     if let Some(v) = selected.filter(|v| !v.trim().is_empty()) {
-        return Ok(v.trim().to_string());
+        let v = v.trim();
+        if !validate_loader_version(v) {
+            return Err("err_invalid_version".to_string());
+        }
+        return Ok(v.to_string());
     }
     api::fetch_neoforge_versions(client, mc)
         .await?
         .into_iter()
-        .next()
+        .find(|v| validate_loader_version(v))
         .ok_or_else(|| "err_version_not_found".to_string())
 }
 
@@ -475,8 +509,8 @@ async fn install_neoforge(
     dir: &Path,
     reporter: &Reporter,
     cancel: &Arc<AtomicBool>,
-) -> Result<InstallOutcome, String> {
-    reporter.progress("Resolving NeoForge version...", Some(2.0));
+) -> Result<(), String> {
+    reporter.status("installer_resolve_neoforge", Some(2.0));
     let version = resolve_neoforge_version(
         client,
         &server.mc_version,
@@ -489,15 +523,15 @@ async fn install_neoforge(
         client,
         &urls,
         &installer_path,
-        5.0,
-        25.0,
-        "Downloading neoforge-installer.jar",
+        (5.0, 25.0),
+        "neoforge-installer.jar",
         reporter,
         cancel,
     )
     .await?;
 
-    let java = java::default_java_executable(config);
+    let required = java::required_java_major(&server.mc_version);
+    let java = java::executable_for_major(config, required);
     let args = vec![
         "-Dfile.encoding=UTF-8".to_string(),
         "-jar".to_string(),
@@ -526,11 +560,11 @@ async fn install_neoforge(
     let mut args_rel: Option<String> = None;
     for artifact in ["neoforge", "forge"] {
         let base = dir.join("libraries").join("net").join("neoforged").join(artifact);
-        if let Some(found) = find_file(&base, |n: &str| n == "win_args.txt") {
-            if let Ok(rel) = found.strip_prefix(dir) {
-                args_rel = Some(rel.to_string_lossy().to_string());
-                break;
-            }
+        if let Some(found) = find_file(&base, |n: &str| n == "win_args.txt")
+            && let Ok(rel) = found.strip_prefix(dir)
+        {
+            args_rel = Some(rel.to_string_lossy().to_string());
+            break;
         }
     }
     let (class_path, args_file) = if let Some(rel) = args_rel {
@@ -539,11 +573,11 @@ async fn install_neoforge(
         let mut fallback = None;
         for artifact in ["neoforge", "forge"] {
             let base = dir.join("libraries").join("net").join("neoforged").join(artifact);
-            if let Some(found) = find_file(&base, |n: &str| n.ends_with("-universal.jar")) {
-                if let Ok(rel) = found.strip_prefix(dir) {
-                    fallback = Some(rel.to_string_lossy().to_string());
-                    break;
-                }
+            if let Some(found) = find_file(&base, |n: &str| n.ends_with("-universal.jar"))
+                && let Ok(rel) = found.strip_prefix(dir)
+            {
+                fallback = Some(rel.to_string_lossy().to_string());
+                break;
             }
         }
         let Some(rel) = fallback else {
@@ -557,15 +591,12 @@ async fn install_neoforge(
         args_file,
     };
     let json = serde_json::to_string_pretty(&launch)
-        .map_err(|e| format!("cannot serialize .neoforge-launch.json: {e}"))?;
+        .map_err(|e| format!("err_install_files|cannot serialize .neoforge-launch.json: {e}"))?;
     fs::write(dir.join(".neoforge-launch.json"), json)
-        .map_err(|e| format!("cannot write .neoforge-launch.json: {e}"))?;
+        .map_err(|e| format!("err_install_files|cannot write .neoforge-launch.json: {e}"))?;
 
     wait_for_files_stable(dir, 60).await;
-    Ok(InstallOutcome {
-        server_build: None,
-        loader_version: Some(version),
-    })
+    Ok(())
 }
 
 struct ProcessResult {
@@ -591,7 +622,7 @@ async fn run_java_process(
         if e.kind() == std::io::ErrorKind::NotFound {
             "err_java_not_found".to_string()
         } else {
-            format!("failed to start Java: {e}")
+            format!("err_process_launch|failed to start Java: {e}")
         }
     })?;
 
@@ -607,23 +638,21 @@ async fn run_java_process(
     let started = Instant::now();
     let status = loop {
         if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
+            terminate_child(&mut child).await;
             return Err("err_install_cancelled".to_string());
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
                 if started.elapsed() > INSTALL_TIMEOUT {
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
+                    terminate_child(&mut child).await;
                     return Err("err_install_timeout".to_string());
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             Err(e) => {
-                let _ = child.kill().await;
-                return Err(format!("failed to wait for installer: {e}"));
+                terminate_child(&mut child).await;
+                return Err(format!("err_install_failed|failed to wait for installer: {e}"));
             }
         }
     };
@@ -642,62 +671,79 @@ fn spawn_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     marker: Arc<AtomicBool>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut lines = BufReader::new(pipe).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            let lower = line.to_lowercase();
-            if lower.contains("installed successfully") || lower.contains("successfully installed") {
-                marker.store(true, Ordering::Relaxed);
+        let mut reader = BufReader::new(pipe);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let line = String::from_utf8_lossy(&buf);
+                    let line = line.trim_end_matches(['\r', '\n']);
+                    let lower = line.to_lowercase();
+                    if lower.contains("installed successfully")
+                        || lower.contains("successfully installed")
+                    {
+                        marker.store(true, Ordering::Relaxed);
+                    }
+                    reporter.progress(line.to_string(), None);
+                }
             }
-            reporter.progress(line, None);
         }
     })
 }
 
 /// Waits until root jar files can be opened exclusively twice in a row (max `timeout_secs`).
 async fn wait_for_files_stable(dir: &Path, timeout_secs: u64) {
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
-    let mut stable = 0;
-    while Instant::now() < deadline {
-        let jars: Vec<PathBuf> = fs::read_dir(dir)
-            .ok()
-            .map(|rd| {
-                rd.flatten()
-                    .map(|e| e.path())
-                    .filter(|p| {
-                        p.extension()
-                            .and_then(|e| e.to_str())
-                            .map(|e| e.eq_ignore_ascii_case("jar"))
-                            .unwrap_or(false)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let all_free = !jars.is_empty()
-            && jars.iter().all(|p| {
-                #[cfg(windows)]
-                {
-                    use std::os::windows::fs::OpenOptionsExt;
-                    fs::OpenOptions::new()
-                        .read(true)
-                        .share_mode(0)
-                        .open(p)
-                        .is_ok()
-                }
-                #[cfg(not(windows))]
-                {
-                    fs::File::open(p).is_ok()
-                }
-            });
-        if all_free {
-            stable += 1;
-            if stable >= 2 {
+    let dir = dir.to_path_buf();
+    let _ = tokio::task::spawn_blocking(move || {
+        let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+        let mut stable = 0;
+        while Instant::now() < deadline {
+            let jars: Vec<PathBuf> = fs::read_dir(&dir)
+                .ok()
+                .map(|rd| {
+                    rd.flatten()
+                        .map(|e| e.path())
+                        .filter(|p| {
+                            p.extension()
+                                .and_then(|e| e.to_str())
+                                .map(|e| e.eq_ignore_ascii_case("jar"))
+                                .unwrap_or(false)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if jars.is_empty() {
                 return;
             }
-        } else {
-            stable = 0;
+            let all_free = jars.iter().all(|p| {
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::fs::OpenOptionsExt;
+                        fs::OpenOptions::new()
+                            .read(true)
+                            .share_mode(0)
+                            .open(p)
+                            .is_ok()
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        fs::File::open(p).is_ok()
+                    }
+                });
+            if all_free {
+                stable += 1;
+                if stable >= 2 {
+                    return;
+                }
+            } else {
+                stable = 0;
+            }
+            std::thread::sleep(Duration::from_millis(500));
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
+    })
+    .await;
 }
 
 fn find_file(dir: &Path, pred: impl Fn(&str) -> bool) -> Option<PathBuf> {
@@ -711,15 +757,80 @@ fn find_file(dir: &Path, pred: impl Fn(&str) -> bool) -> Option<PathBuf> {
             let path = entry.path();
             if path.is_dir() {
                 stack.push(path);
-            } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if pred(&name.to_lowercase()) {
-                    found.push(path);
-                }
+            } else if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                && pred(&name.to_lowercase())
+            {
+                found.push(path);
             }
         }
     }
     found.sort();
     found.pop()
+}
+
+/// Kills the installer JVM and its children (Forge/NeoForge spawn processors)
+/// so they release server files before the install is reported as failed.
+async fn terminate_child(child: &mut tokio::process::Child) {
+    if let Some(pid) = child.id() {
+        #[cfg(windows)]
+        {
+            let mut cmd = tokio::process::Command::new("taskkill");
+            cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW);
+            let _ = cmd.status().await;
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = child.kill().await;
+        }
+    }
+    let _ = child.wait().await;
+}
+
+/// Moves `src` onto `target` without losing an existing target when the move fails.
+fn move_replace(src: &Path, target: &Path) -> std::io::Result<()> {
+    if std::fs::rename(src, target).is_ok() {
+        return Ok(());
+    }
+    if !target.exists() {
+        copy_recursive(src, target)?;
+        if src.is_dir() {
+            std::fs::remove_dir_all(src)?;
+        } else {
+            std::fs::remove_file(src)?;
+        }
+        return Ok(());
+    }
+    let mut backup_name = target.as_os_str().to_os_string();
+    backup_name.push(format!(".konserva-old-{}", std::process::id()));
+    let backup = PathBuf::from(backup_name);
+    let _ = std::fs::remove_file(&backup);
+    let _ = std::fs::remove_dir_all(&backup);
+    std::fs::rename(target, &backup)?;
+    match std::fs::rename(src, target).or_else(|_| {
+        copy_recursive(src, target)?;
+        if src.is_dir() {
+            std::fs::remove_dir_all(src)
+        } else {
+            std::fs::remove_file(src)
+        }
+    }) {
+        Ok(()) => {
+            if backup.is_dir() {
+                let _ = std::fs::remove_dir_all(&backup);
+            } else {
+                let _ = std::fs::remove_file(&backup);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            let _ = std::fs::rename(&backup, target);
+            Err(e)
+        }
+    }
 }
 
 fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {

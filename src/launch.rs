@@ -118,6 +118,17 @@ pub fn find_launch_jar(dir: &Path) -> Option<PathBuf> {
     }
     for name in &names {
         let lower = name.to_lowercase();
+        if (lower.starts_with("paper-") || lower.starts_with("minecraft_server"))
+            && lower.ends_with(".jar")
+        {
+            let p = dir.join(name);
+            if jar_has_main_class(&p) {
+                return Some(p);
+            }
+        }
+    }
+    for name in &names {
+        let lower = name.to_lowercase();
         if lower.starts_with("forge-") && lower.ends_with(".jar") {
             let p = dir.join(name);
             if jar_has_main_class(&p) {
@@ -156,10 +167,10 @@ fn read_version_json(dir: &Path) -> Option<String> {
     let text = fs::read_to_string(dir.join("version.json")).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
     for key in ["id", "name", "minecraftVersion", "mcVersion", "version"] {
-        if let Some(s) = value.get(key).and_then(|v| v.as_str()) {
-            if !s.is_empty() {
-                return Some(s.to_string());
-            }
+        if let Some(s) = value.get(key).and_then(|v| v.as_str())
+            && !s.is_empty()
+        {
+            return Some(s.to_string());
         }
     }
     None
@@ -189,6 +200,14 @@ fn detect_mc_from_log(dir: &Path) -> Option<String> {
     None
 }
 
+/// Numeric key so `21.1.9` sorts before `21.1.72` (plain string order lies).
+fn version_sort_key(name: &str) -> Vec<u64> {
+    name.split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse::<u64>().ok())
+        .collect()
+}
+
 fn first_matching_dir(base: &Path, prefix: &str) -> Option<String> {
     let mut entries: Vec<String> = fs::read_dir(base)
         .ok()?
@@ -196,7 +215,7 @@ fn first_matching_dir(base: &Path, prefix: &str) -> Option<String> {
         .filter_map(|e| e.file_name().to_str().map(|s| s.to_string()))
         .filter(|n| n.starts_with(prefix))
         .collect();
-    entries.sort();
+    entries.sort_by_key(|n| version_sort_key(n));
     entries.pop()
 }
 
@@ -213,7 +232,10 @@ fn detect_loader_versions(dir: &Path, loader: ModLoaderType) -> (Option<String>,
                         .collect()
                 })
                 .unwrap_or_default();
-            if let Some(name) = names.into_iter().max() {
+            let max_name = names
+                .into_iter()
+                .max_by_key(|name| version_sort_key(name));
+            if let Some(name) = max_name {
                 // Folder name is `<mc>-<loader>`.
                 let ver = name
                     .split_once('-')
@@ -248,10 +270,10 @@ fn detect_loader_versions(dir: &Path, loader: ModLoaderType) -> (Option<String>,
         ModLoaderType::Paper => {
             let names = dir_names(dir);
             for n in names {
-                if let Some(rest) = n.strip_prefix("paper-") {
-                    if let Some(build) = rest.strip_suffix(".jar").and_then(|r| r.split('-').nth(1)) {
-                        return (None, Some(build.to_string()));
-                    }
+                if let Some(rest) = n.strip_prefix("paper-")
+                    && let Some(build) = rest.strip_suffix(".jar").and_then(|r| r.split('-').nth(1))
+                {
+                    return (None, Some(build.to_string()));
                 }
             }
             (None, None)

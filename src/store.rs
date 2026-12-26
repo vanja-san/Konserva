@@ -55,7 +55,17 @@ pub fn read_json_with_backup<T: DeserializeOwned + Default>(path: &Path, module:
     match fs::read_to_string(&bak) {
         Ok(text) => match serde_json::from_str::<T>(&text) {
             Ok(value) => {
-                log::info(module, format!("restored {} from backup", path.display()));
+                if let Err(e) = fs::copy(&bak, path) {
+                    log::warn(
+                        module,
+                        format!(
+                            "recovered {} from backup but could not repair it: {e}",
+                            path.display()
+                        ),
+                    );
+                } else {
+                    log::info(module, format!("restored {} from backup", path.display()));
+                }
                 return value;
             }
             Err(e) => log::warn(module, format!("failed to parse backup {}: {e}", bak.display())),
@@ -127,11 +137,14 @@ mod tests {
         assert_eq!(loaded[0].name, "Two");
         assert_eq!(loaded[0].loader_type(), ModLoaderType::Paper);
 
-        // Corrupt the primary file: the backup (holding `first`) must be restored.
+        // Corrupt the primary file: the backup (holding `first`) must be restored
+        // and copied back so the next save cannot rotate the corrupt copy over it.
         fs::write(&file, "{ not json").unwrap();
         let recovered: Vec<Server> = read_json_with_backup(&file, "test");
         assert_eq!(recovered.len(), 1);
         assert_eq!(recovered[0].name, "One");
+        let repaired = fs::read_to_string(&file).unwrap();
+        assert!(serde_json::from_str::<Vec<Server>>(&repaired).is_ok());
 
         let _ = fs::remove_dir_all(&dir);
     }

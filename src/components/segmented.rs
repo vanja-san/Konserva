@@ -1,216 +1,149 @@
 //! Segmented control: a compact group of mutually exclusive choices drawn as
-//! one rounded track. Use it instead of a dropdown whenever there are at most
-//! three options (theme, language, page tabs, small property enums).
+//! one rounded track. Text segments stay compact on the left; icon-only
+//! segments sit at the right edge, with free space between the groups.
 
-use egui::{Color32, CornerRadius, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use std::rc::Rc;
 
-use super::align_text::{self, TextAnchor};
-use super::tokens;
+use gpui::{ClickEvent, FontWeight, IntoElement, SharedString, Window, prelude::*, px};
+use gpui_base::{Button as BaseButton, Disableable as _};
+
+use super::{eid_n, tokens, tooltip};
 use crate::icons::{self, Icon};
 use crate::theme::Palette;
 
 /// One option of a segmented control: a short label, an icon, or both.
-pub struct Segment<'a> {
-    pub label: &'a str,
+#[derive(Clone)]
+pub struct Segment {
+    pub label: SharedString,
     pub icon: Option<Icon>,
+    tooltip: Option<SharedString>,
 }
 
-impl<'a> Segment<'a> {
-    pub fn text(label: &'a str) -> Self {
-        Self { label, icon: None }
-    }
-
-    pub fn icon(icon: Icon) -> Self {
+impl Segment {
+    pub fn text(label: impl Into<SharedString>) -> Self {
         Self {
-            label: "",
-            icon: Some(icon),
-        }
-    }
-
-    pub fn labeled(label: &'a str, icon: Icon) -> Self {
-        Self {
-            label,
-            icon: Some(icon),
+            label: label.into(),
+            icon: None,
+            tooltip: None,
         }
     }
 }
 
 const TRACK_PAD: f32 = 2.0;
+const TRACK_BORDER: f32 = 1.0;
 const SEG_GAP: f32 = 2.0;
-const SEGMENT_PAD_X: f32 = 12.0;
-const ICON_SIZE: f32 = 16.0;
-const ICON_GAP: f32 = 6.0;
+const SEGMENT_PAD_X: f32 = 11.0;
+const ICON_SEGMENT_W: f32 = 36.0;
+/// Segments get a fixed pixel height: a percentage height inside the auto-sized
+/// row would collapse the fill to the text line and look thin. The track border
+/// is part of the box, so it must be subtracted to keep the inset even.
+const SEGMENT_HEIGHT: f32 = tokens::CONTROL_HEIGHT - 2.0 * (TRACK_PAD + TRACK_BORDER);
+/// Rounded rectangle corners (not a full pill): the track matches the panel
+/// radius and the inner segments keep a concentric inset.
+const TRACK_RADIUS: f32 = tokens::RADIUS_MD;
+const SEGMENT_RADIUS: f32 = TRACK_RADIUS - (TRACK_PAD + TRACK_BORDER);
 
-fn content_width(ui: &Ui, seg: &Segment<'_>, font: egui::FontId) -> f32 {
-    let text_w = if seg.label.is_empty() {
-        0.0
-    } else {
-        align_text::width(ui.painter(), seg.label, font)
-    };
-    let icon_w = if seg.icon.is_some() { ICON_SIZE } else { 0.0 };
-    let gap = if text_w > 0.0 && icon_w > 0.0 {
-        ICON_GAP
-    } else {
-        0.0
-    };
-    (text_w + icon_w + gap).max(ICON_SIZE)
-}
-
-/// Draws a segmented control and returns the index of a clicked segment.
-/// With `width == 0.0` every segment is as wide as its content; a positive
-/// width stretches the track and splits it into equal segments.
+/// Segmented control. `width == None` sizes the track to its content; a
+/// fixed width stretches it and pins icon-only segments to the right.
 pub fn segmented(
-    ui: &mut Ui,
-    pal: &Palette,
-    id: Id,
+    id: &'static str,
     selected: usize,
-    items: &[Segment<'_>],
-    width: f32,
-) -> Option<usize> {
-    if items.is_empty() {
-        return None;
-    }
-    let height = tokens::CONTROL_HEIGHT;
-    let natural: Vec<f32> = items
-        .iter()
-        .map(|s| {
-            content_width(ui, s, tokens::body_strong()) + 2.0 * SEGMENT_PAD_X
-        })
-        .collect();
-    let inner_total: f32 =
-        natural.iter().sum::<f32>() + SEG_GAP * (items.len().saturating_sub(1)) as f32;
-    let total_w = if width > 0.0 {
-        width
-    } else {
-        inner_total + 2.0 * TRACK_PAD
-    };
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(total_w, height), Sense::hover());
-    let radius_outer = CornerRadius::same(tokens::RADIUS_LG);
-    let radius_inner = CornerRadius::same(tokens::RADIUS_LG - TRACK_PAD as u8);
+    items: Vec<Segment>,
+    width: Option<f32>,
+    pal: &Palette,
+    enabled: bool,
+    on_select: impl Fn(usize, &ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let on_select = Rc::new(on_select);
+    let pal = *pal;
+    let selected_fill = pal.accent_soft();
+    let icon_only = |s: &Segment| s.label.is_empty() && s.icon.is_some();
 
-    // Track.
-    ui.painter().rect_filled(rect, radius_outer, pal.control);
-    ui.painter().rect_stroke(
-        rect,
-        radius_outer,
-        Stroke::new(1.0, pal.border),
-        StrokeKind::Inside,
-    );
-
-    let track = rect.shrink(TRACK_PAD);
-    // A stretched track keeps text segments compact on the left and icon-only
-    // segments pinned to the right edge, with free space between the groups.
-    const ICON_SEGMENT_W: f32 = 38.0;
-    let is_icon = |s: &Segment<'_>| s.label.is_empty() && s.icon.is_some();
-    let (seg_widths, seg_lefts): (Vec<f32>, Vec<f32>) = if width > 0.0 {
-        let widths: Vec<f32> = items
-            .iter()
-            .enumerate()
-            .map(|(i, s)| if is_icon(s) { ICON_SEGMENT_W } else { natural[i] })
-            .collect();
-        let mut lefts = vec![0.0; items.len()];
-        let mut lx = track.left();
-        for (i, seg) in items.iter().enumerate() {
-            if !is_icon(seg) {
-                lefts[i] = lx;
-                lx += widths[i] + SEG_GAP;
-            }
-        }
-        let mut rx = track.right();
-        for (i, seg) in items.iter().enumerate().rev() {
-            if is_icon(seg) {
-                rx -= widths[i];
-                lefts[i] = rx;
-                rx -= SEG_GAP;
-            }
-        }
-        (widths, lefts)
-    } else {
-        let mut lefts = Vec::with_capacity(items.len());
-        let mut lx = track.left();
-        for w in &natural {
-            lefts.push(lx);
-            lx += *w + SEG_GAP;
-        }
-        (natural, lefts)
-    };
-    let selected_fill = if pal.is_dark {
-        Color32::from_rgb(0x3D, 0x3D, 0x3D)
-    } else {
-        pal.card
-    };
-
-    let mut clicked = None;
+    let mut text_segs = Vec::new();
+    let mut icon_segs = Vec::new();
     for (i, seg) in items.iter().enumerate() {
-        let seg_rect = Rect::from_min_size(
-            Pos2::new(seg_lefts[i], track.top()),
-            Vec2::new(seg_widths[i], track.height()),
-        );
-        let resp = ui.interact(seg_rect, id.with(i), Sense::click());
         let is_selected = i == selected;
-        let hovered = resp.hovered();
-
-        if is_selected {
-            ui.painter().rect_filled(seg_rect, radius_inner, selected_fill);
-            ui.painter().rect_stroke(
-                seg_rect,
-                radius_inner,
-                Stroke::new(1.0, pal.border),
-                StrokeKind::Inside,
-            );
-        } else if hovered {
-            ui.painter().rect_filled(seg_rect, radius_inner, pal.hover);
-        }
-
-        let fg = if is_selected {
-            pal.text
-        } else if hovered {
-            pal.text
-        } else {
-            pal.text_secondary
-        };
-        let font = if is_selected {
-            tokens::body_strong()
-        } else {
-            tokens::body_medium()
-        };
-        let cw = content_width(ui, seg, font.clone());
-        let start = seg_rect.center().x - cw / 2.0;
-        let mut tx = start;
+        let fg = if is_selected { pal.accent } else { pal.text_secondary };
+        let weight = if is_selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM };
+        let mut b = BaseButton::new(eid_n(id, i))
+            .h(px(SEGMENT_HEIGHT))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(6.0))
+            .rounded(px(SEGMENT_RADIUS))
+            .text_size(px(tokens::BODY_SIZE))
+            .font_weight(weight)
+            .text_color(fg)
+            .role(gpui::Role::Tab)
+            .selected(is_selected)
+            .bg(if is_selected { selected_fill } else { gpui::transparent_black() })
+            .border_1()
+            .border_color(if is_selected {
+                pal.accent.opacity(0.30)
+            } else {
+                gpui::transparent_black()
+            })
+            .disabled(!enabled)
+            .when(enabled, |b| {
+                b.cursor(gpui::CursorStyle::PointingHand).hover(move |s| {
+                    if is_selected { s } else { s.bg(pal.hover) }
+                })
+            })
+            .on_click({
+                let on_select = on_select.clone();
+                move |ev, w, cx| on_select(i, ev, w, cx)
+            })
+            .when_some(seg.tooltip.clone(), |b, text| {
+                b.tooltip(tooltip(text, &pal))
+            });
         if let Some(icon) = seg.icon {
-            icons::draw(
-                ui.painter(),
-                Rect::from_center_size(
-                    Pos2::new(tx + ICON_SIZE / 2.0, seg_rect.center().y),
-                    Vec2::splat(ICON_SIZE),
-                ),
-                icon,
-                fg,
-                1.7,
-            );
-            tx += ICON_SIZE + if seg.label.is_empty() { 0.0 } else { ICON_GAP };
+            b = b.child(icons::icon(icon, 16.0, fg, 1.7).into_any_element());
         }
         if !seg.label.is_empty() {
-            let text_rect = Rect::from_min_max(
-                Pos2::new(tx, seg_rect.top()),
-                Pos2::new(seg_rect.right() - 2.0, seg_rect.bottom()),
-            );
-            align_text::paint_truncated_in(
-                ui.painter(),
-                text_rect,
-                seg.label,
-                font,
-                fg,
-                TextAnchor::Left,
-            );
+            b = b.child(seg.label.clone());
         }
-
-        if resp.clicked() {
-            clicked = Some(i);
-        }
-        if hovered {
-            let _ = ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        if icon_only(seg) {
+            icon_segs.push(b.w(px(ICON_SEGMENT_W)).px(px(0.)).into_any_element());
+        } else {
+            text_segs.push(
+                b.px(px(SEGMENT_PAD_X))
+                    .whitespace_nowrap()
+                    .into_any_element(),
+            );
         }
     }
-    clicked
+
+    let natural = width.is_none();
+    let mut track = gpui::div()
+        .id(id)
+        .h(px(tokens::CONTROL_HEIGHT))
+        .p(px(TRACK_PAD))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(SEG_GAP))
+        .rounded(px(TRACK_RADIUS))
+        .bg(pal.control)
+        .border_1()
+        .border_color(pal.border);
+    track = match width {
+        Some(w) => track.w(px(w)),
+        None => track,
+    };
+    let mut left = gpui::div().flex().items_center().gap(px(SEG_GAP)).children(text_segs);
+    if natural {
+        left = left.flex_1();
+    }
+    track = track.child(left);
+    if natural && !icon_segs.is_empty() {
+        track = track.flex_1();
+    }
+    if !icon_segs.is_empty() {
+        track = track
+            .when(!natural, |t| t.justify_between())
+            .child(gpui::div().flex().items_center().gap(px(SEG_GAP)).children(icon_segs));
+    }
+    track
 }

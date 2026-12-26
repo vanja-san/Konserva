@@ -1,8 +1,11 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::log;
-use crate::model::{self, ModLoader, ModLoaderType, Server, validate_mc_version, validate_server_name};
+use crate::model::{
+    self, ModLoader, ModLoaderType, Server, validate_loader_version, validate_mc_version,
+    validate_server_name,
+};
 use crate::paths::Paths;
 use crate::store;
 
@@ -13,7 +16,7 @@ fn same_path(a: &str, b: &str) -> bool {
 }
 
 /// Validates name rules and rejects a name already used by another server.
-pub fn check_new_name<'a>(
+pub fn check_new_name(
     servers: &[Server],
     name: &str,
     exclude_id: Option<&str>,
@@ -35,15 +38,26 @@ pub fn create_server(
     mc_version: &str,
     loader_type: ModLoaderType,
     loader_version: &str,
+    parent_dir: Option<&Path>,
 ) -> Result<Server, &'static str> {
     let name = name.trim();
     check_new_name(servers, name, None)?;
     if !validate_mc_version(mc_version.trim()) {
         return Err("err_invalid_version");
     }
+    let loader_version = loader_version.trim();
+    if loader_type != ModLoaderType::Vanilla
+        && !loader_version.is_empty()
+        && !validate_loader_version(loader_version)
+    {
+        return Err("err_invalid_version");
+    }
 
     let paths = Paths::get();
-    let folder = paths.server_dir(name);
+    let folder = match parent_dir {
+        Some(parent) => parent.join(name),
+        None => paths.server_dir(name),
+    };
     let folder_str = folder.to_string_lossy().to_string();
     if servers.iter().any(|s| same_path(&s.path, &folder_str)) {
         return Err("err_duplicate_folder");
@@ -56,7 +70,6 @@ pub fn create_server(
         return Err("err_folder_create");
     }
 
-    let loader_version = loader_version.trim();
     let loader = ModLoader {
         loader_type,
         version: mc_version.trim().to_string(),
@@ -80,36 +93,87 @@ pub fn create_server(
     Ok(server)
 }
 
-/// Removes the server entry and its folder (only if the folder is inside `servers\`).
-pub fn delete_server(servers: &mut Vec<Server>, id: &str) -> Result<(), &'static str> {
+/// Removes an entry and its folder after a failed or cancelled installation.
+pub fn discard_failed_install(servers: &mut Vec<Server>, id: &str) {
+    let Some(idx) = servers.iter().position(|s| s.id == id) else {
+        return;
+    };
+    let server = servers[idx].clone();
+    let mut updated = servers.clone();
+    updated.remove(idx);
+    // Save first: if persistence fails, keep the in-memory entry and folder in sync.
+    if let Err(e) = store::save_servers(&updated) {
+        log::error("server_ops", format!("failed to save servers.json: {e}"));
+        return;
+    }
+    *servers = updated;
+    let folder = Path::new(&server.path);
+    let inside = Paths::get().is_inside_servers(folder);
+    remove_failed_install_folder(folder, inside);
+    log::info("server_ops", format!("discarded failed install '{id}'"));
+}
+
+fn remove_failed_install_folder(folder: &Path, inside_servers: bool) {
+    if !folder.exists() {
+        return;
+    }
+    if inside_servers {
+        if let Err(e) = fs::remove_dir_all(folder) {
+            log::warn(
+                "server_ops",
+                format!("failed to remove {}: {e}", folder.display()),
+            );
+        }
+        return;
+    }
+    // Outside `servers\` only remove the folder when the failed install left it empty.
+    if let Err(e) = fs::remove_dir(folder)
+        && e.kind() != std::io::ErrorKind::NotFound
+        && e.kind() != std::io::ErrorKind::DirectoryNotEmpty
+    {
+        log::warn(
+            "server_ops",
+            format!("failed to remove empty {}: {e}", folder.display()),
+        );
+    }
+}
+
+/// Removes the server entry and its folder. Returns the kept folder path when
+/// it lies outside `servers\` so the UI can notify the user.
+pub fn delete_server(
+    servers: &mut Vec<Server>,
+    id: &str,
+) -> Result<Option<PathBuf>, &'static str> {
     let Some(idx) = servers.iter().position(|s| s.id == id) else {
         return Err("err_server_not_found");
     };
-    let paths = Paths::get();
-    let folder = Path::new(&servers[idx].path);
-    if paths.is_inside_servers(folder) {
-        if folder.exists() {
-            if let Err(e) = fs::remove_dir_all(folder) {
-                log::error("server_ops", format!("failed to delete {}: {e}", folder.display()));
-                return Err("err_folder_delete");
-            }
-        }
-    } else {
-        log::warn(
-            "server_ops",
-            format!("skipping folder removal outside servers dir: {}", folder.display()),
-        );
-    }
-    servers.remove(idx);
-    store::save_servers(servers).map_err(|e| {
+    let folder = PathBuf::from(&servers[idx].path);
+    let mut updated = servers.clone();
+    updated.remove(idx);
+    store::save_servers(&updated).map_err(|e| {
         log::error("server_ops", format!("failed to save servers.json: {e}"));
         "err_save_servers"
     })?;
+    *servers = updated;
+    let paths = Paths::get();
+    if paths.is_inside_servers(&folder) {
+        if folder.exists()
+            && let Err(e) = fs::remove_dir_all(&folder)
+        {
+            log::warn("server_ops", format!("failed to delete {}: {e}", folder.display()));
+        }
+        log::info("server_ops", format!("deleted server {id}"));
+        return Ok(None);
+    }
+    log::warn(
+        "server_ops",
+        format!("skipping folder removal outside servers dir: {}", folder.display()),
+    );
     log::info("server_ops", format!("deleted server {id}"));
-    Ok(())
+    Ok(folder.exists().then_some(folder))
 }
 
-/// Renames the entry and its folder inside `servers\`.
+/// Renames the entry and, when it lives inside `servers\`, its folder too.
 pub fn rename_server(
     servers: &mut Vec<Server>,
     id: &str,
@@ -123,20 +187,20 @@ pub fn rename_server(
 
     let paths = Paths::get();
     let old_path = servers[idx].path.clone();
+    let old = Path::new(&old_path);
     let new_path = paths.server_dir(new_name);
     let new_path_str = new_path.to_string_lossy().to_string();
 
-    if servers
-        .iter()
-        .enumerate()
-        .any(|(i, s)| i != idx && same_path(&s.path, &new_path_str))
-    {
-        return Err("err_duplicate_folder");
-    }
-
-    let old = Path::new(&old_path);
-    if !same_path(&old_path, &new_path_str) && old.exists() {
-        if paths.is_inside_servers(old) {
+    let mut folder_renamed = false;
+    let target_path = if paths.is_inside_servers(old) {
+        if servers
+            .iter()
+            .enumerate()
+            .any(|(i, s)| i != idx && same_path(&s.path, &new_path_str))
+        {
+            return Err("err_duplicate_folder");
+        }
+        if !same_path(&old_path, &new_path_str) && old.exists() {
             if new_path.exists() {
                 return Err("err_folder_exists");
             }
@@ -147,47 +211,34 @@ pub fn rename_server(
                 );
                 return Err("err_folder_rename");
             }
-        } else {
-            log::warn(
-                "server_ops",
-                format!("skipping folder rename outside servers dir: {}", old.display()),
-            );
+            folder_renamed = true;
         }
-    }
+        new_path_str
+    } else {
+        log::info(
+            "server_ops",
+            format!("keeping folder outside servers dir: {}", old.display()),
+        );
+        old_path.clone()
+    };
 
-    servers[idx].name = new_name.to_string();
-    servers[idx].path = new_path_str;
-    store::save_servers(servers).map_err(|e| {
+    let mut updated = servers.clone();
+    updated[idx].name = new_name.to_string();
+    updated[idx].path = target_path;
+    if let Err(e) = store::save_servers(&updated) {
         log::error("server_ops", format!("failed to save servers.json: {e}"));
-        "err_save_servers"
-    })?;
+        if folder_renamed {
+            let _ = fs::rename(&new_path, old);
+        }
+        return Err("err_save_servers");
+    }
+    *servers = updated;
     log::info("server_ops", format!("renamed server {id} to '{new_name}'"));
     Ok(())
 }
 
 pub fn open_folder(path: &str) -> std::io::Result<()> {
     std::process::Command::new("explorer.exe").arg(path).spawn().map(|_| ())
-}
-
-/// Applies resolved loader/build values after an installation finishes.
-pub fn apply_install_outcome(
-    servers: &mut Vec<Server>,
-    id: &str,
-    outcome: &crate::events::InstallOutcome,
-) -> Result<(), &'static str> {
-    let Some(server) = servers.iter_mut().find(|s| s.id == id) else {
-        return Err("err_server_not_found");
-    };
-    if let Some(version) = &outcome.loader_version {
-        server.mod_loader.loader_version = Some(version.clone());
-    }
-    if let Some(build) = &outcome.server_build {
-        server.server_build = Some(build.clone());
-    }
-    store::save_servers(servers).map_err(|e| {
-        log::error("server_ops", format!("failed to save servers.json: {e}"));
-        "err_save_servers"
-    })
 }
 
 fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
@@ -277,5 +328,31 @@ mod tests {
     fn path_comparison_normalizes_slashes_and_case() {
         assert!(same_path("C:/Servers/Test/", "c:\\servers\\test"));
         assert!(!same_path("C:\\Servers\\A", "C:\\Servers\\B"));
+    }
+
+    #[test]
+    fn failed_install_removes_empty_external_folder_only() {
+        let base = std::env::temp_dir().join(format!(
+            "konserva-discard-test-{}-{}",
+            std::process::id(),
+            chrono::Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let empty = base.join("empty");
+        let full = base.join("full");
+        let managed = base.join("managed");
+        fs::create_dir_all(&empty).unwrap();
+        fs::create_dir_all(&full).unwrap();
+        fs::create_dir_all(&managed).unwrap();
+        fs::write(full.join("server.jar"), b"x").unwrap();
+        fs::write(managed.join("server.jar"), b"x").unwrap();
+
+        remove_failed_install_folder(&empty, false);
+        remove_failed_install_folder(&full, false);
+        remove_failed_install_folder(&managed, true);
+
+        assert!(!empty.exists());
+        assert!(full.exists());
+        assert!(!managed.exists());
+        let _ = fs::remove_dir_all(&base);
     }
 }

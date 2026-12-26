@@ -1,15 +1,10 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use crate::model::{JavaInstallation, ModLoaderType, Server, VersionEntry};
 use crate::mods::ModUpdateInfo;
 use crate::mods::service::{AppliedUpdate, ApplyError};
 use crate::update::AvailableUpdate;
-
-#[derive(Debug, Clone, Default)]
-pub struct InstallOutcome {
-    pub server_build: Option<String>,
-    pub loader_version: Option<String>,
-}
 
 /// Messages sent from background tasks back to the UI thread.
 #[derive(Debug)]
@@ -24,7 +19,7 @@ pub enum BgMsg {
         line: String,
         percent: Option<f32>,
     },
-    InstallDone(Result<InstallOutcome, String>),
+    InstallDone(Result<(), String>),
     ImportDone(Result<Server, String>),
     ProcReady {
         id: String,
@@ -92,6 +87,22 @@ pub enum BgMsg {
         kind: UpnpCheckKind,
         result: Result<String, String>,
     },
+    UpnpTaskFailed(String),
+    /// Result of a native folder dialog, sent from the picker thread.
+    FolderPicked {
+        kind: FolderPickKind,
+        path: Option<PathBuf>,
+    },
+    /// Result of the native Java executable dialog, sent from the picker thread.
+    JavaFilePicked(Option<PathBuf>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderPickKind {
+    /// Import an existing server from the chosen folder.
+    ImportServer,
+    /// Destination root for a new server.
+    CreateServer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

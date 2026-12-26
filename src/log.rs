@@ -11,12 +11,12 @@ pub fn init(path: &Path) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    if let Ok(meta) = fs::metadata(path) {
-        if meta.len() > MAX_LOG_SIZE {
-            let old = path.with_extension("log.old");
-            let _ = fs::remove_file(&old);
-            let _ = fs::rename(path, &old);
-        }
+    if let Ok(meta) = fs::metadata(path)
+        && meta.len() > MAX_LOG_SIZE
+    {
+        let old = path.with_extension("log.old");
+        let _ = fs::remove_file(&old);
+        let _ = fs::rename(path, &old);
     }
     if let Ok(file) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = LOGGER.set(Mutex::new(file));
@@ -31,11 +31,11 @@ fn write(level: &str, module: &str, message: &str) {
         module,
         message
     );
-    if let Some(lock) = LOGGER.get() {
-        if let Ok(mut file) = lock.lock() {
-            let _ = file.write_all(line.as_bytes());
-            let _ = file.flush();
-        }
+    if let Some(lock) = LOGGER.get()
+        && let Ok(mut file) = lock.lock()
+    {
+        let _ = file.write_all(line.as_bytes());
+        let _ = file.flush();
     }
 }
 

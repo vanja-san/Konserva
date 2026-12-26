@@ -2,7 +2,7 @@ use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_repr::{Deserialize_repr, Serialize_repr};
 
-pub const APP_VERSION: &str = "1.20.2";
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // ---------- Enums ----------
 
@@ -92,19 +92,6 @@ impl ModLoaderType {
             Self::Fabric => "Fabric",
             Self::Quilt => "Quilt",
             Self::Paper => "Paper",
-        }
-    }
-
-    pub fn is_modded(self) -> bool {
-        !matches!(self, Self::Vanilla)
-    }
-
-    /// Folder that holds add-ons for this loader.
-    pub fn addon_folder(self) -> Option<&'static str> {
-        match self {
-            Self::Vanilla => None,
-            Self::Paper => Some("plugins"),
-            _ => Some("mods"),
         }
     }
 }
@@ -387,18 +374,6 @@ impl Server {
     pub fn loader_type(&self) -> ModLoaderType {
         self.mod_loader.loader_type
     }
-
-    pub fn is_modded(&self) -> bool {
-        self.mod_loader.loader_type.is_modded()
-    }
-
-    pub fn full_name(&self) -> String {
-        format!(
-            "{} {}",
-            self.mc_version,
-            self.mod_loader.loader_type.display_name()
-        )
-    }
 }
 
 /// Generates `yyyyMMdd-XXXX` where XXXX continues past the highest loaded id for today.
@@ -436,22 +411,6 @@ pub struct UpdateAsset {
     pub sha256: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct UpdateInfo {
-    #[serde(default, rename = "latestVersion")]
-    pub latest_version: String,
-    #[serde(default)]
-    pub downloads: UpdateDownloads,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct UpdateDownloads {
-    #[serde(default)]
-    pub full: Option<UpdateAsset>,
-    #[serde(default)]
-    pub deps: Option<UpdateAsset>,
-}
-
 // ---------- Validation ----------
 
 pub const MAX_NAME_LEN: usize = 50;
@@ -474,12 +433,21 @@ pub fn validate_server_name(name: &str) -> Result<(), &'static str> {
     if trimmed == "." || trimmed == ".." {
         return Err("err_name_invalid_chars");
     }
-    Ok(())
-}
-
-pub fn validate_port(port: u16) -> Result<(), &'static str> {
-    if port == 0 {
-        return Err("err_port_range");
+    if trimmed.ends_with('.') {
+        return Err("err_name_invalid_chars");
+    }
+    let stem = trimmed
+        .split('.')
+        .next()
+        .unwrap_or(trimmed)
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+    if reserved {
+        return Err("err_name_invalid_chars");
     }
     Ok(())
 }
@@ -502,6 +470,20 @@ pub fn validate_mc_version(version: &str) -> bool {
         _ => return false,
     }
     chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Loader versions appear in URLs and file names, so keep them as strict as MC versions.
+pub fn validate_loader_version(version: &str) -> bool {
+    let version = version.trim();
+    if version.is_empty() || version.len() > 64 {
+        return false;
+    }
+    let mut chars = version.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphanumeric() => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
 }
 
 #[cfg(test)]
@@ -575,6 +557,14 @@ mod tests {
         assert!(validate_server_name("").is_err());
         assert!(validate_server_name("bad/name").is_err());
         assert!(validate_server_name("..").is_err());
+        assert!(validate_server_name("CON").is_err());
+        assert!(validate_server_name("nul.txt").is_err());
+        assert!(validate_server_name("COM1").is_err());
+        assert!(validate_server_name("trailing.").is_err());
+        assert!(validate_loader_version("47.2.0"));
+        assert!(validate_loader_version("0.16.0-beta.1"));
+        assert!(!validate_loader_version("../evil"));
+        assert!(!validate_loader_version("1.0/../x"));
         assert!(validate_ram(1024, 4096).is_ok());
         assert!(validate_ram(4096, 1024).is_err());
         assert!(validate_ram(128, 1024).is_err());

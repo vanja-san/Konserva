@@ -2,7 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -36,30 +36,39 @@ pub struct ConsoleLine {
 }
 
 #[derive(Clone, Default)]
-pub struct ConsoleBuffer(Arc<Mutex<VecDeque<ConsoleLine>>>);
+pub struct ConsoleBuffer {
+    lines: Arc<Mutex<VecDeque<ConsoleLine>>>,
+    revision: Arc<AtomicU64>,
+}
 
 impl ConsoleBuffer {
     pub fn push(&self, kind: LineKind, text: impl Into<String>) {
         let text = sanitize_line(&text.into());
-        if let Ok(mut lines) = self.0.lock() {
+        if let Ok(mut lines) = self.lines.lock() {
             if lines.len() >= MAX_CONSOLE_LINES {
                 lines.pop_front();
             }
             lines.push_back(ConsoleLine { text, kind });
         }
+        self.revision.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn snapshot(&self) -> Vec<ConsoleLine> {
-        self.0
+        self.lines
             .lock()
             .map(|lines| lines.iter().cloned().collect())
             .unwrap_or_default()
     }
 
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Relaxed)
+    }
+
     pub fn clear(&self) {
-        if let Ok(mut lines) = self.0.lock() {
+        if let Ok(mut lines) = self.lines.lock() {
             lines.clear();
         }
+        self.revision.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -228,19 +237,24 @@ impl ProcessManager {
             .count()
     }
 
-    pub fn players(&self, id: &str) -> u32 {
-        self.runtimes.get(id).map(|r| r.players).unwrap_or(0)
-    }
-
-    pub fn console(&self, id: &str) -> Option<ConsoleBuffer> {
-        self.runtimes.get(id).map(|r| r.console.clone())
-    }
-
     pub fn lines(&self, id: &str) -> Vec<ConsoleLine> {
         self.runtimes
             .get(id)
             .map(|r| r.console.snapshot())
             .unwrap_or_default()
+    }
+
+    pub fn console_version(&self, id: &str) -> u64 {
+        self.runtimes
+            .get(id)
+            .map(|r| r.console.revision())
+            .unwrap_or(0)
+    }
+
+    pub fn console_revision(&self) -> u64 {
+        self.runtimes
+            .values()
+            .fold(0u64, |acc, r| acc.wrapping_add(r.console.revision()))
     }
 
     pub fn push_line(&self, id: &str, kind: LineKind, text: impl Into<String>) {
@@ -269,7 +283,7 @@ impl ProcessManager {
         config: &AppConfig,
         lang: Lang,
         tx: &UnboundedSender<BgMsg>,
-        ctx: &egui::Context,
+        notify: &crate::notify::Notify,
     ) -> Result<(), String> {
         let (console, manual_stop) = {
             let rt = self
@@ -312,7 +326,7 @@ impl ProcessManager {
             ),
         );
 
-        match launch(server, config, lang, &console, tx, ctx) {
+        match launch(server, config, lang, &console, tx, notify) {
             Ok((pid, stdin)) => {
                 if let Some(rt) = self.runtimes.get_mut(&server.id) {
                     rt.pid = Some(pid);
@@ -388,31 +402,30 @@ impl ProcessManager {
     }
 
     pub fn handle_ready(&mut self, id: &str, pid: u32, lang: Lang) {
-        if let Some(rt) = self.runtimes.get_mut(id) {
-            if rt.pid == Some(pid) && rt.status == ServerStatus::Starting {
-                rt.ready = true;
-                rt.status = ServerStatus::Running;
-                rt.console.push(LineKind::Success, t(lang, "log_server_started"));
-            }
+        if let Some(rt) = self.runtimes.get_mut(id)
+            && rt.pid == Some(pid)
+            && rt.status == ServerStatus::Starting
+        {
+            rt.ready = true;
+            rt.status = ServerStatus::Running;
+            rt.console.push(LineKind::Success, t(lang, "log_server_started"));
         }
     }
 
     /// Returns true when the error belongs to the current process.
     pub fn handle_error(&mut self, id: &str, pid: u32) -> bool {
-        if let Some(rt) = self.runtimes.get_mut(id) {
-            if rt.pid == Some(pid) && rt.is_active() {
-                rt.status = ServerStatus::Error;
-                return true;
-            }
+        // Keep the runtime active: a stderr error line does not mean the JVM exited.
+        if let Some(rt) = self.runtimes.get(id) {
+            return rt.pid == Some(pid) && rt.is_active();
         }
         false
     }
 
     pub fn handle_players(&mut self, id: &str, pid: u32, players: u32) {
-        if let Some(rt) = self.runtimes.get_mut(id) {
-            if rt.pid == Some(pid) {
-                rt.players = players;
-            }
+        if let Some(rt) = self.runtimes.get_mut(id)
+            && rt.pid == Some(pid)
+        {
+            rt.players = players;
         }
     }
 
@@ -487,11 +500,11 @@ impl ProcessManager {
                 continue;
             }
             if rt.ready {
-                if let Some(stdin) = &rt.stdin {
-                    if let Ok(mut s) = stdin.lock() {
-                        let _ = s.write_all(b"stop\n");
-                        let _ = s.flush();
-                    }
+                if let Some(stdin) = &rt.stdin
+                    && let Ok(mut s) = stdin.lock()
+                {
+                    let _ = s.write_all(b"stop\n");
+                    let _ = s.flush();
                 }
             } else {
                 kill_tree(rt.pid);
@@ -510,10 +523,10 @@ impl ProcessManager {
             std::thread::sleep(Duration::from_millis(100));
         }
         for rt in self.runtimes.values_mut() {
-            if let Some(pid) = rt.pid {
-                if pid_alive(pid) {
-                    kill_tree(Some(pid));
-                }
+            if let Some(pid) = rt.pid
+                && pid_alive(pid)
+            {
+                kill_tree(Some(pid));
             }
             rt.pid = None;
             rt.stdin = None;
@@ -527,7 +540,7 @@ fn launch(
     lang: Lang,
     console: &ConsoleBuffer,
     tx: &UnboundedSender<BgMsg>,
-    ctx: &egui::Context,
+    notify: &crate::notify::Notify,
 ) -> Result<(u32, Arc<Mutex<ChildStdin>>), String> {
     let dir = PathBuf::from(&server.path);
     let fail = |msg: String| -> String {
@@ -689,7 +702,7 @@ fn launch(
             pid,
             console: console.clone(),
             tx: tx.clone(),
-            ctx: ctx.clone(),
+            notify: notify.clone(),
             lang,
             ready: ready.clone(),
             players: players.clone(),
@@ -705,7 +718,7 @@ fn launch(
             pid,
             console: console.clone(),
             tx: tx.clone(),
-            ctx: ctx.clone(),
+            notify: notify.clone(),
             lang,
             ready: ready.clone(),
             players: players.clone(),
@@ -716,7 +729,7 @@ fn launch(
     let exit_id = server.id.clone();
     let exit_name = server.name.clone();
     let exit_tx = tx.clone();
-    let exit_ctx = ctx.clone();
+    let notify_exit = notify.clone();
     std::thread::spawn(move || {
         let status = child.wait();
         // Give the pipe readers a moment to flush the last output lines.
@@ -740,7 +753,7 @@ fn launch(
             code,
             error_lines,
         });
-        exit_ctx.request_repaint();
+        notify_exit();
     });
 
     Ok((pid, stdin))
@@ -753,14 +766,13 @@ fn select_java(
     lang: Lang,
     console: &ConsoleBuffer,
 ) -> (PathBuf, String) {
-    if !server.settings.java_auto_select {
-        if let Some(id) = &server.settings.java_id {
-            if let Some(inst) = config.java_installations.iter().find(|j| &j.id == id) {
-                let path = PathBuf::from(&inst.path);
-                if path.exists() {
-                    return (path, inst.name.clone());
-                }
-            }
+    if !server.settings.java_auto_select
+        && let Some(id) = &server.settings.java_id
+        && let Some(inst) = config.java_installations.iter().find(|j| &j.id == id)
+    {
+        let path = PathBuf::from(&inst.path);
+        if path.exists() {
+            return (path, inst.name.clone());
         }
     }
 
@@ -982,7 +994,7 @@ struct ReaderArgs<R: Read + Send + 'static> {
     pid: u32,
     console: ConsoleBuffer,
     tx: UnboundedSender<BgMsg>,
-    ctx: egui::Context,
+    notify: crate::notify::Notify,
     lang: Lang,
     ready: Arc<AtomicBool>,
     players: Arc<AtomicU32>,
@@ -998,7 +1010,7 @@ fn spawn_reader<R: Read + Send + 'static>(args: ReaderArgs<R>) {
         pid,
         console,
         tx,
-        ctx,
+        notify,
         lang,
         ready,
         players,
@@ -1029,13 +1041,11 @@ fn spawn_reader<R: Read + Send + 'static>(args: ReaderArgs<R>) {
                 capture.feed(line, is_stderr);
             }
 
-            if !is_stderr && is_ready_line(line) {
-                if !ready.swap(true, Ordering::Relaxed) {
-                    let _ = tx.send(BgMsg::ProcReady {
-                        id: id.clone(),
-                        pid,
-                    });
-                }
+            if !is_stderr && is_ready_line(line) && !ready.swap(true, Ordering::Relaxed) {
+                let _ = tx.send(BgMsg::ProcReady {
+                    id: id.clone(),
+                    pid,
+                });
             }
 
             let lower = line.to_lowercase();
@@ -1073,7 +1083,7 @@ fn spawn_reader<R: Read + Send + 'static>(args: ReaderArgs<R>) {
                     players: n,
                 });
             }
-            ctx.request_repaint();
+            notify();
         }
     });
 }
@@ -1227,8 +1237,10 @@ mod tests {
         let lines = buf.snapshot();
         assert_eq!(lines.len(), MAX_CONSOLE_LINES);
         assert_eq!(lines[0].text, "line 10");
+        assert_eq!(buf.revision(), (MAX_CONSOLE_LINES + 10) as u64);
         buf.clear();
         assert!(buf.snapshot().is_empty());
+        assert_eq!(buf.revision(), (MAX_CONSOLE_LINES + 11) as u64);
     }
 
     #[test]

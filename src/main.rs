@@ -1,6 +1,4 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
-// A few shared helpers (Java import, mod helpers, icons) exist for completeness.
-#![allow(dead_code)]
 mod api;
 mod components;
 mod app;
@@ -13,7 +11,9 @@ mod launch;
 mod log;
 mod model;
 mod mods;
+mod notify;
 mod paths;
+mod pickers;
 mod process;
 mod properties;
 mod server_ops;
@@ -24,12 +24,16 @@ mod tray;
 mod update;
 mod upnp;
 
+use gpui::{AppContext as _, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui_platform::application;
 use paths::Paths;
 
 fn main() {
+    if update::run_helper_if_requested() {
+        return;
+    }
     let paths = Paths::init();
     if let Err(e) = paths.ensure_dirs() {
-        // Nothing to log to yet; eframe will still start with in-memory defaults.
         eprintln!("failed to create data directories: {e}");
     }
     log::init(&paths.log_file());
@@ -37,6 +41,7 @@ fn main() {
         "main",
         format!("Konserva {} starting in {}", model::APP_VERSION, paths.root().display()),
     );
+    update::cleanup_stale_helper();
 
     // Only one instance: a second launch focuses the existing window and exits.
     if !single::acquire() {
@@ -45,23 +50,32 @@ fn main() {
         return;
     }
 
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(single::WINDOW_TITLE)
-            .with_inner_size([theme::WINDOW_WIDTH, theme::WINDOW_HEIGHT])
-            .with_min_inner_size([theme::WINDOW_MIN_WIDTH, theme::WINDOW_MIN_HEIGHT])
-            .with_decorations(false)
-            .with_resizable(true),
-        ..Default::default()
-    };
-
-    let result = eframe::run_native(
-        single::WINDOW_TITLE,
-        options,
-        Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
-    );
-    if let Err(e) = result {
-        log::error("main", format!("eframe failed: {e}"));
-    }
+    application().run(|cx: &mut gpui::App| {
+        gpui_base::init(cx);
+        cx.set_global(gpui_base::TooltipDefaults::new());
+        let bounds = Bounds::centered(
+            None,
+            size(px(theme::WINDOW_WIDTH), px(theme::WINDOW_HEIGHT)),
+            cx,
+        );
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(
+                    px(theme::WINDOW_MIN_WIDTH),
+                    px(theme::WINDOW_MIN_HEIGHT),
+                )),
+                titlebar: Some(TitlebarOptions {
+                    title: Some(single::WINDOW_TITLE.into()),
+                    appears_transparent: true,
+                    traffic_light_position: None,
+                }),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| app::App::new(window, cx)),
+        )
+        .detach();
+        cx.activate(true);
+    });
     log::info("main", "Konserva exiting");
 }

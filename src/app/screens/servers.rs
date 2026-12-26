@@ -1,123 +1,198 @@
-use egui::{
-    Color32, CornerRadius, Id, Pos2, Rect, ScrollArea, Sense, Ui, Vec2,
+use gpui::{
+    AnyElement, Context, FontWeight, IntoElement, Window, div, prelude::*, px,
 };
 
 use super::super::{App, Screen, ToastKind};
+use crate::components::button::{ButtonSize, ButtonVariant, button};
+use crate::components::{empty_state, search_field, tile};
+use crate::components::{dropdown, dropdown_width};
+use crate::components::tokens;
+use crate::components::{TileTone, eid_n, tooltip};
 use crate::i18n::t;
 use crate::icons::{self, Icon};
 use crate::model::{Server, ServerStatus};
 use crate::server_ops;
-use crate::theme::{self, Palette};
-use crate::components::{self, tokens, ButtonVariant, TileTone};
-
-#[derive(Clone, Copy)]
-enum CardAction {
-    Open,
-    Toggle,
-    Folder,
-    Delete,
-}
+use crate::theme::Palette;
 
 fn sort_key_name(s: &Server) -> String {
     s.name.to_lowercase()
 }
 
-fn status_dot(pal: &Palette, status: ServerStatus, now: f64) -> Color32 {
+/// Dot color and halo alpha for a server status. Starting/Stopping pulse the
+/// halo smoothly (one breath every 1.4 s) instead of flipping colors.
+fn status_dot(pal: &Palette, status: ServerStatus, now: f64) -> (gpui::Hsla, f32) {
+    let base_halo = if pal.is_dark {
+        0x38 as f32 / 255.0
+    } else {
+        0x26 as f32 / 255.0
+    };
     match status {
-        ServerStatus::Running => pal.success,
+        ServerStatus::Running => (pal.success, base_halo),
         ServerStatus::Starting | ServerStatus::Stopping => {
-            if (now * 5.0).sin() > 0.0 {
-                pal.accent
-            } else {
-                pal.status_gray
-            }
+            let phase = ((now / 1.4) as f32) * std::f32::consts::TAU;
+            let breath = crate::theme::ease_in_out(0.5 + 0.5 * (phase - std::f32::consts::FRAC_PI_2).sin());
+            (pal.accent, 0.10 + breath * 0.40)
         }
-        ServerStatus::Error => pal.danger,
-        ServerStatus::Stopped => pal.status_gray,
+        ServerStatus::Error => (pal.danger, base_halo),
+        ServerStatus::Stopped => (pal.status_gray, 0.0),
     }
 }
 
 impl App {
-    pub(super) fn servers_screen(&mut self, ui: &mut Ui) {
+    pub(crate) fn servers_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = self.palette;
         let lang = self.lang;
-        ui.add_space(tokens::PAGE_PADDING_TOP);
-        let mut open_create = false;
-        components::align_items::row(ui, tokens::SPACE_2, |ui| {
-            ui.add_space(tokens::PAGE_PADDING_X);
-            let create_label = t(lang, "create_server");
-            let sort_items = vec![
-                t(lang, "sort_name").to_string(),
-                t(lang, "sort_status").to_string(),
-                t(lang, "sort_type").to_string(),
-                t(lang, "sort_version").to_string(),
-            ];
-            let filter_items = vec![
-                t(lang, "filter_all_types").to_string(),
-                "Vanilla".to_string(),
-                "Forge".to_string(),
-                "NeoForge".to_string(),
-                "Fabric".to_string(),
-                "Quilt".to_string(),
-                "Paper".to_string(),
-                t(lang, "filter_all_servers").to_string(),
-                t(lang, "filter_running").to_string(),
-                t(lang, "filter_stopped").to_string(),
-            ];
-            let sort_w = components::dropdown_width(ui, &sort_items);
-            let filter_w = components::dropdown_width(ui, &filter_items);
+        let weak = cx.entity().downgrade();
 
-            // Lay out from the right so the search field takes the remaining width.
-            components::align_items::trailing(ui, tokens::SPACE_2, |ui| {
-                ui.add_space(tokens::PAGE_PADDING_X);
-                if components::button(
-                    ui,
+        let sort_items = vec![
+            t(lang, "sort_name").to_string(),
+            t(lang, "sort_status").to_string(),
+            t(lang, "sort_type").to_string(),
+            t(lang, "sort_version").to_string(),
+        ];
+        let filter_items = vec![
+            t(lang, "filter_all_types").to_string(),
+            "Vanilla".to_string(),
+            "Forge".to_string(),
+            "NeoForge".to_string(),
+            "Fabric".to_string(),
+            "Quilt".to_string(),
+            "Paper".to_string(),
+            t(lang, "filter_all_servers").to_string(),
+            t(lang, "filter_running").to_string(),
+            t(lang, "filter_stopped").to_string(),
+        ];
+        let sort_w = dropdown_width(&sort_items);
+        let filter_w = dropdown_width(&filter_items);
+        let sort_selected = self.sort_idx.min(sort_items.len() - 1);
+        let filter_selected = self.filter_idx.min(filter_items.len() - 1);
+        let sort_current = sort_items[sort_selected].clone();
+        let filter_current = filter_items[filter_selected].clone();
+
+        let search_state = self.input(
+            "servers_search",
+            &self.search.clone(),
+            t(lang, "search_placeholder"),
+            window,
+            cx,
+        );
+        let has_search = !self.search.is_empty();
+        let weak_clear = weak.clone();
+
+        // Top row: search field, sort, filter, create button.
+        let top_row = div()
+            .w_full()
+            .px(px(tokens::PAGE_PADDING_X))
+            .pt(px(tokens::PAGE_PADDING_TOP))
+            .flex()
+            .items_center()
+            .gap(px(tokens::SPACE_2))
+            .child(
+                search_field(
+                    &search_state,
                     &pal,
-                    create_label,
+                    has_search,
+                    move |_, _, cx| {
+                        let _ = weak_clear.update(cx, |app, cx| {
+                            app.search.clear();
+                            app.queue_input("servers_search", "");
+                            cx.notify();
+                        });
+                    },
+                    window,
+                    cx,
+                )
+                .flex_1(),
+            )
+            .child({
+                let weak = weak.clone();
+                dropdown(
+                    "servers_sort",
+                    sort_current,
+                    sort_selected,
+                    sort_w,
+                    sort_items,
+                    self.open_popup == Some("servers_sort"),
+                    &pal,
+                    true,
+                    move |open, _, cx| {
+                        let _ = weak.update(cx, |app, cx| {
+                            if open {
+                                app.open_popup = Some("servers_sort");
+                            } else if app.open_popup == Some("servers_sort") {
+                                app.open_popup = None;
+                            }
+                            cx.notify();
+                        });
+                    },
+                    {
+                        let weak = this_weak(cx);
+                        move |idx, _, cx| {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.sort_idx = idx;
+                                app.open_popup = None;
+                                cx.notify();
+                            });
+                        }
+                    },
+                )
+            })
+            .child({
+                let weak = weak.clone();
+                dropdown(
+                    "servers_filter",
+                    filter_current,
+                    filter_selected,
+                    filter_w,
+                    filter_items,
+                    self.open_popup == Some("servers_filter"),
+                    &pal,
+                    true,
+                    move |open, _, cx| {
+                        let _ = weak.update(cx, |app, cx| {
+                            if open {
+                                app.open_popup = Some("servers_filter");
+                            } else if app.open_popup == Some("servers_filter") {
+                                app.open_popup = None;
+                            }
+                            cx.notify();
+                        });
+                    },
+                    {
+                        let weak = this_weak(cx);
+                        move |idx, _, cx| {
+                            let _ = weak.update(cx, |app, cx| {
+                                app.filter_idx = idx;
+                                app.open_popup = None;
+                                cx.notify();
+                            });
+                        }
+                    },
+                )
+            })
+            .child({
+                let weak = weak.clone();
+                button(
+                    "servers_create",
+                    t(lang, "create_server"),
                     Some(Icon::Plus),
                     ButtonVariant::Primary,
+                    ButtonSize::Md,
+                    &pal,
+                    true,
                 )
-                .clicked()
-                {
-                    open_create = true;
-                }
-                if let Some(i) = components::dropdown(
-                    ui,
-                    &pal,
-                    Id::unique("servers_filter"),
-                    &filter_items[self.filter_idx.min(filter_items.len() - 1)],
-                    filter_w,
-                    &filter_items,
-                ) {
-                    self.filter_idx = i;
-                }
-                if let Some(i) = components::dropdown(
-                    ui,
-                    &pal,
-                    Id::unique("servers_sort"),
-                    &sort_items[self.sort_idx.min(sort_items.len() - 1)],
-                    sort_w,
-                    &sort_items,
-                ) {
-                    self.sort_idx = i;
-                }
-                let search_w = ui.available_width().max(80.0);
-                components::text_input(
-                    ui,
-                    &pal,
-                    Id::unique("servers_search"),
-                    &mut self.search,
-                    t(lang, "search_placeholder"),
-                    search_w,
-                );
+                .on_click(move |_, window, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.create_form.reset_error();
+                        app.show_create = true;
+                        app.open_popup = None;
+                        let _ = window;
+                        cx.notify();
+                    });
+                })
             });
-        });
-        if open_create {
-            self.create_form.reset_error();
-            self.screen = Screen::CreateServer;
-        }
-        ui.add_space(tokens::SPACE_3);
 
+        // Filtering and sorting.
         let mut filtered: Vec<usize> = self
             .servers
             .iter()
@@ -165,283 +240,258 @@ impl App {
             ord.then_with(|| sort_key_name(sa).cmp(&sort_key_name(sb)))
         });
 
-        if filtered.is_empty() {
-            components::empty_state(
-                ui,
+        let body: AnyElement = if filtered.is_empty() {
+            empty_state(
                 &pal,
                 Icon::Server,
                 t(lang, "no_servers"),
                 t(lang, "create_first_server"),
-            );
-            return;
-        }
+            )
+            .into_any_element()
+        } else {
+            let now = self.now();
+            let mut cards: Vec<AnyElement> = Vec::with_capacity(filtered.len());
+            for &idx in &filtered {
+                let server = &self.servers[idx];
+                let status = self.processes.status(&server.id);
+                let active = matches!(
+                    status,
+                    ServerStatus::Starting | ServerStatus::Running | ServerStatus::Stopping
+                );
+                let id = server.id.clone();
+                let (dot_color, halo_alpha) = status_dot(&pal, status, now);
 
-        let mut action: Option<(String, CardAction)> = None;
-        ScrollArea::vertical()
-            .id_salt("servers_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.add_space(2.0);
-                for &idx in &filtered {
-                    ui.horizontal(|ui| {
-                        ui.add_space(tokens::PAGE_PADDING_X);
-                        let width = (ui.available_width() - tokens::PAGE_PADDING_X).max(100.0);
-                        let card = components::list_card(
-                            ui,
-                            &pal,
-                            width,
-                            tokens::LIST_ITEM_HEIGHT,
-                        );
-                        let rect = card.rect;
-                        let resp = card.response;
-                        let hovered = card.hovered;
+                let weak_toggle = weak.clone();
+                let id_toggle = id.clone();
+                let play = {
+                    let (bg, hover_bg, fg, icon) = if active {
+                        (
+                            pal.danger_fill,
+                            pal.danger_fill_hover,
+                            crate::theme::c(0xFFFFFF),
+                            Icon::Stop,
+                        )
+                    } else {
+                        (pal.accent_soft(), pal.accent.opacity(0.28), pal.accent, Icon::Play)
+                    };
+                    let play_tip = if active {
+                        t(lang, "stop")
+                    } else {
+                        t(lang, "play")
+                    };
+                    gpui_base::Button::new(eid_n("card_play", idx))
+                        .size(px(PLAY_SIZE))
+                        .rounded(px(PLAY_SIZE / 2.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(bg)
+                        .cursor(gpui::CursorStyle::PointingHand)
+                        .hover(move |s| s.bg(hover_bg))
+                        .tooltip(tooltip(play_tip, &pal))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            let _ = weak_toggle.update(cx, |app, cx| {
+                                app.toggle_server(cx, &id_toggle);
+                            });
+                        })
+                        .child(icons::icon(icon, 14.0, fg, 1.9).into_any_element())
+                };
 
-                        let server = &self.servers[idx];
-                        let status = self.processes.status(&server.id);
-                        let active = matches!(
-                            status,
-                            ServerStatus::Starting | ServerStatus::Running | ServerStatus::Stopping
-                        );
-                        let now = ui.input(|i| i.time);
-
-                        // Leading icon tile.
-                        let tile = Rect::from_center_size(
-                            Pos2::new(
-                                rect.left() + tokens::LIST_PADDING_X + 21.0,
-                                rect.center().y,
-                            ),
-                            Vec2::splat(42.0),
-                        );
-                        components::paint_tile(
-                            ui.painter(),
-                            tile,
-                            &pal,
-                            TileTone::Neutral,
-                            Icon::Cube,
-                            22.0,
-                        );
-
-                        // Right side controls geometry.
-                        let cy = rect.center().y;
-                        // Trailing controls: chevron and status dot are always visible;
-                        // row buttons appear on hover to the left of the dot.
-                        let edge = rect.right() - tokens::LIST_PADDING_X;
-                        let chevron_rect =
-                            Rect::from_center_size(Pos2::new(edge - 9.0, cy), Vec2::splat(18.0));
-                        let dot_pos = Pos2::new(chevron_rect.left() - 12.0, cy);
-                        let trash_rect = Rect::from_center_size(
-                            Pos2::new(
-                                dot_pos.x - tokens::SPACE_3 - tokens::ICON_BUTTON_SIZE / 2.0,
-                                cy,
-                            ),
-                            Vec2::splat(tokens::ICON_BUTTON_SIZE),
-                        );
-                        let folder_rect = Rect::from_center_size(
-                            Pos2::new(
-                                trash_rect.left() - tokens::SPACE_1 - tokens::ICON_BUTTON_SIZE / 2.0,
-                                cy,
-                            ),
-                            Vec2::splat(tokens::ICON_BUTTON_SIZE),
-                        );
-                        let play_rect = Rect::from_center_size(
-                            Pos2::new(
-                                folder_rect.left() - tokens::SPACE_2 - tokens::BUTTON_HEIGHT / 2.0,
-                                cy,
-                            ),
-                            Vec2::splat(tokens::BUTTON_HEIGHT),
-                        );
-
-                        let trash_resp = ui.interact(
-                            trash_rect,
-                            Id::unique(("card_trash", idx)),
-                            Sense::click(),
-                        );
-                        let folder_resp = ui.interact(
-                            folder_rect,
-                            Id::unique(("card_folder", idx)),
-                            Sense::click(),
-                        );
-                        let play_resp = ui.interact(
-                            play_rect,
-                            Id::unique(("card_play", idx)),
-                            Sense::click(),
-                        );
-
-                        // All row buttons stay hidden until the pointer is over the row.
-                        // `hovered` comes from the card rectangle in `list_card`, so it
-                        // stays true while the pointer is on one of the buttons themselves.
-                        let reveal = hovered;
-                        if reveal {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                        }
-                        if reveal {
-                            for (r, resp) in [(trash_rect, &trash_resp), (folder_rect, &folder_resp)] {
-                                if resp.hovered() {
-                                    ui.painter().rect_filled(
-                                        r,
-                                        CornerRadius::same(theme::RADIUS_MD),
-                                        pal.hover,
-                                    );
-                                }
-                            }
-                        }
-                        if reveal {
-                            icons::draw(
-                                ui.painter(),
-                                Rect::from_center_size(trash_rect.center(), Vec2::splat(tokens::ICON_SIZE)),
-                                Icon::Trash,
-                                if trash_resp.hovered() {
-                                    pal.danger
-                                } else {
-                                    pal.text_tertiary
-                                },
-                                1.7,
-                            );
-                        }
-                        if reveal {
-                            icons::draw(
-                                ui.painter(),
-                                Rect::from_center_size(folder_rect.center(), Vec2::splat(tokens::ICON_SIZE)),
-                                Icon::Folder,
-                                if folder_resp.hovered() {
-                                    pal.text
-                                } else {
-                                    pal.text_tertiary
-                                },
-                                1.7,
-                            );
-                        }
-
-                        // Play / stop button appears together with the other buttons.
-                        if reveal {
-                            let play_hover = play_resp.hovered();
-                            let (play_bg, play_fg_bg, play_icon) = if active {
-                                if play_hover {
-                                    (pal.danger_fill, Color32::WHITE, Icon::Stop)
-                                } else {
-                                    (pal.danger_soft(), pal.danger, Icon::Stop)
-                                }
-                            } else if play_hover {
-                                (pal.accent, pal.on_accent, Icon::Play)
-                            } else {
-                                (pal.hover, pal.text_secondary, Icon::Play)
-                            };
-                            ui.painter()
-                                .circle_filled(play_rect.center(), 16.0, play_bg);
-                            icons::draw(
-                                ui.painter(),
-                                Rect::from_center_size(play_rect.center(), Vec2::splat(16.0)),
-                                play_icon,
-                                play_fg_bg,
-                                1.8,
-                            );
-                        }
-
-                        // Status dot with a soft halo while the server is active.
-                        let dot_color = status_dot(&pal, status, now);
-                        if status != ServerStatus::Stopped {
-                            let halo = Color32::from_rgba_unmultiplied(
-                                dot_color.r(),
-                                dot_color.g(),
-                                dot_color.b(),
-                                if pal.is_dark { 0x38 } else { 0x26 },
-                            );
-                            ui.painter().circle_filled(dot_pos, 8.0, halo);
-                        }
-                        ui.painter().circle_filled(dot_pos, 4.0, dot_color);
-
-                        // Chevron is navigation, not a button: it never hides.
-                        icons::draw(
-                            ui.painter(),
-                            Rect::from_center_size(chevron_rect.center(), Vec2::splat(tokens::ICON_SIZE)),
-                            Icon::ChevronRight,
-                            if reveal {
-                                pal.text_secondary
-                            } else {
-                                pal.text_tertiary
-                            },
-                            1.7,
-                        );
-
-                        // Text block: LIST_PADDING_X + tile + gap from the border.
-                        let text_x = rect.left()
-                            + tokens::LIST_PADDING_X
-                            + 42.0
-                            + tokens::LIST_TILE_GAP;
-                        let text_right = play_rect.left() - tokens::SPACE_3;
-                        let title_rect = Rect::from_min_max(
-                            Pos2::new(text_x, rect.top() + 14.0),
-                            Pos2::new(text_right, rect.top() + 36.0),
-                        );
-                        components::align_text::paint_truncated_in(
-                            ui.painter(),
-                            title_rect,
-                            &server.name,
-                            tokens::heading(),
-                            pal.text,
-                            components::TextAnchor::Left,
-                        );
-                        // Quiet metadata line: version · loader · port.
-                        let chip_y = rect.top() + 48.0;
-                        let meta_font = tokens::caption_medium();
-                        let mut cx = text_x;
-                        let meta_part = |text: &str, color: Color32, cx: &mut f32| {
-                            let w = components::align_text::width(ui.painter(), text, meta_font.clone());
-                            components::align_text::paint_left(
-                                ui.painter(),
-                                *cx,
-                                chip_y,
-                                text,
-                                meta_font.clone(),
-                                color,
-                            );
-                            *cx += w;
-                        };
-                        meta_part(&server.mc_version, pal.text_secondary, &mut cx);
-                        cx += 6.0;
-                        meta_part("·", pal.text_tertiary, &mut cx);
-                        cx += 6.0;
-                        meta_part(server.loader_type().display_name(), pal.text_secondary, &mut cx);
-                        cx += 6.0;
-                        meta_part("·", pal.text_tertiary, &mut cx);
-                        cx += 6.0;
-                        let port_text = format!("{} {}", t(lang, "port"), server.port);
-                        if cx + 60.0 < text_right - 8.0 {
-                            meta_part(&port_text, pal.text_tertiary, &mut cx);
-                        }
-
-                        if trash_resp.clicked() {
-                            action = Some((server.id.clone(), CardAction::Delete));
-                        } else if folder_resp.clicked() {
-                            action = Some((server.id.clone(), CardAction::Folder));
-                        } else if play_resp.clicked() {
-                            action = Some((server.id.clone(), CardAction::Toggle));
-                        } else if resp.clicked() {
-                            action = Some((server.id.clone(), CardAction::Open));
+                let weak_folder = weak.clone();
+                let id_folder = id.clone();
+                const PLAY_SIZE: f32 = 28.0;
+                let folder = button(
+                    eid_n("card_folder", idx),
+                    "",
+                    Some(Icon::Folder),
+                    ButtonVariant::Icon,
+                    ButtonSize::Md,
+                    &pal,
+                    true,
+                )
+                .tooltip(tooltip(t(lang, "open_folder"), &pal))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = weak_folder.update(cx, |app, cx| {
+                        if let Some(s) = app.servers.iter().find(|s| s.id == id_folder)
+                            && server_ops::open_folder(&s.path).is_err()
+                        {
+                            let msg = t(app.lang, "err_open_folder");
+                            app.push_toast(cx, ToastKind::Error, msg);
                         }
                     });
-                    ui.add_space(8.0);
-                }
-                ui.add_space(10.0);
-            });
+                });
 
-        if let Some((id, act)) = action {
-            match act {
-                CardAction::Open => {
-                    self.console_input.clear();
-                    self.detail_tab = 0;
-                    self.screen = Screen::ServerDetail(id);
-                }
-                CardAction::Toggle => self.toggle_server(ui.ctx(), &id),
-                CardAction::Folder => {
-                    if let Some(s) = self.servers.iter().find(|s| s.id == id) {
-                        if server_ops::open_folder(&s.path).is_err() {
-                            self.push_toast(ui.ctx(), ToastKind::Error, t(lang, "err_open_folder"));
-                        }
-                    }
-                }
-                CardAction::Delete => self.pending_delete = Some(id),
+                let weak_trash = weak.clone();
+                let id_trash = id.clone();
+                let trash = button(
+                    eid_n("card_trash", idx),
+                    "",
+                    Some(Icon::Trash),
+                    ButtonVariant::IconDanger,
+                    ButtonSize::Md,
+                    &pal,
+                    true,
+                )
+                .tooltip(tooltip(t(lang, "delete"), &pal))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = weak_trash.update(cx, |app, cx| {
+                        app.pending_delete = Some(id_trash.clone());
+                        cx.notify();
+                    });
+                });
+
+                let weak_open = weak.clone();
+                let id_open = id.clone();
+                let reveal_controls = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_1))
+                    .opacity(0.0)
+                    .group_hover("server-card", |s| s.opacity(1.0))
+                    .child(folder)
+                    .child(trash);
+
+                let status_label = match status {
+                    ServerStatus::Running => t(lang, "status_running"),
+                    ServerStatus::Starting => t(lang, "status_starting"),
+                    ServerStatus::Stopping => t(lang, "status_stopping"),
+                    ServerStatus::Error => t(lang, "status_error"),
+                    ServerStatus::Stopped => t(lang, "status_stopped"),
+                };
+                let dot_el = div()
+                    .id(eid_n("card_status", idx))
+                    .tooltip(tooltip(status_label, &pal))
+                    .size(px(16.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(tokens::RADIUS_LG))
+                    .bg(dot_color.opacity(halo_alpha))
+                    .child(div().size(px(8.0)).rounded(px(tokens::RADIUS_SM)).bg(dot_color));
+
+                cards.push(
+                    div()
+                        .id(eid_n("server-card", idx))
+                        .group("server-card")
+                        .w_full()
+                        .h(px(tokens::LIST_ITEM_HEIGHT))
+                        .mb(px(6.0))
+                        .px(px(tokens::LIST_PADDING_X))
+                        .flex()
+                        .items_center()
+                        .gap(px(tokens::LIST_TILE_GAP))
+                        .rounded(px(tokens::RADIUS_LG))
+                        .bg(pal.card)
+                        .border_1()
+                        .border_color(pal.card)
+                        .cursor(gpui::CursorStyle::PointingHand)
+                        .hover(move |s| s.bg(pal.card_hover).border_color(pal.border))
+                        .on_click(move |_, _, cx| {
+                            let _ = weak_open.update(cx, |app, cx| {
+                                app.console_input.clear();
+                                app.queue_input("console_command", "");
+                                app.detail_tab = 0;
+                                app.screen = Screen::ServerDetail(id_open.clone());
+                                app.open_popup = None;
+                                cx.notify();
+                            });
+                        })
+                        .child(
+                            div()
+                                .w(px(3.0))
+                                .h(px(18.0))
+                                .rounded(px(2.0))
+                                .bg(if status != ServerStatus::Stopped {
+                                    dot_color
+                                } else {
+                                    gpui::transparent_black()
+                                }),
+                        )
+                        .child(tile(TileTone::Neutral, Icon::Cube, 36.0, 19.0, &pal))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(tokens::TITLE_DESC_GAP))
+                                .child(
+                                    div()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_size(px(tokens::HEADING_SIZE))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(pal.text)
+                                        .child(server.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_size(px(tokens::CAPTION_SIZE))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(
+                                            div()
+                                                .text_color(pal.text_secondary)
+                                                .child(server.mc_version.clone()),
+                                        )
+                                        .child(div().text_color(pal.text_tertiary).child("·"))
+                                        .child(
+                                            div()
+                                                .text_color(pal.text_secondary)
+                                                .child(server.loader_type().display_name()),
+                                        )
+                                        .child(div().text_color(pal.text_tertiary).child("·"))
+                                        .child(
+                                            div()
+                                                .text_color(pal.text_tertiary)
+                                                .child(format!("{} {}", t(lang, "port"), server.port)),
+                                        ),
+                                ),
+                        )
+                        .child(play)
+                        .child(reveal_controls)
+                        .child(dot_el)
+                        .child(icons::icon(Icon::ChevronRight, 17.0, pal.text_tertiary, 1.7).into_any_element())
+                        .into_any_element(),
+                );
             }
-        }
+            div()
+                .id("servers_scroll")
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .pt(px(tokens::SPACE_3))
+                .pb(px(10.0))
+                .px(px(tokens::PAGE_PADDING_X))
+                .overflow_y_scroll()
+                .child(div().w_full().flex().flex_col().children(cards))
+                .into_any_element()
+        };
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(top_row)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .child(body),
+            )
     }
+}
+
+fn this_weak(cx: &mut Context<App>) -> gpui::WeakEntity<App> {
+    cx.entity().downgrade()
 }

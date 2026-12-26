@@ -1,217 +1,208 @@
-use egui::{CornerRadius, Color32, Id, Pos2, Rect, Sense, Ui, Vec2, ViewportCommand};
+use gpui::{
+    ClickEvent, Div, IntoElement, Stateful, Window, WindowControlArea, div, prelude::*, px,
+};
 
-use super::App;
-use super::Screen;
+use super::{App, Screen};
+use crate::components::tooltip;
 use crate::i18n::t;
 use crate::icons::{self, Icon};
-use crate::components::tokens;
 use crate::theme;
 
+#[allow(clippy::too_many_arguments)]
+fn caption_cell(
+    id: &'static str,
+    tip: &str,
+    icon: Icon,
+    icon_size: f32,
+    icon_width: f32,
+    color: gpui::Hsla,
+    pal: &theme::Palette,
+    close: bool,
+    active_bg: Option<gpui::Hsla>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Stateful<Div> {
+    let hover_bg = if close {
+        theme::c(0xC42B1C)
+    } else if pal.is_dark {
+        theme::white(16.0 / 255.0)
+    } else {
+        theme::black(18.0 / 255.0)
+    };
+    let press_bg = if close {
+        theme::c(0xB0271B)
+    } else if pal.is_dark {
+        theme::white(10.0 / 255.0)
+    } else {
+        theme::black(12.0 / 255.0)
+    };
+    div()
+        .id(id)
+        .tooltip(tooltip(tip, pal))
+        .h_full()
+        .w(px(44.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(active_bg.unwrap_or(gpui::transparent_black()))
+        .cursor(gpui::CursorStyle::PointingHand)
+        .hover(move |s| s.bg(hover_bg))
+        .active(move |s| s.bg(press_bg))
+        .on_click(move |ev, window, cx| {
+            // A double click must not fire the action twice (or zoom the window).
+            if ev.click_count() > 1 {
+                return;
+            }
+            on_click(ev, window, cx);
+        })
+        .child(icons::icon(icon, icon_size, color, icon_width).into_any_element())
+}
+
 impl App {
-    pub(super) fn title_bar(&mut self, ui: &mut Ui) {
+    pub(super) fn title_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = self.palette;
-        let rect = ui.max_rect();
-        let cy = rect.center().y;
+        let lang = self.lang;
+        let this = cx.entity().downgrade();
+        let is_settings = self.screen == Screen::Settings;
+        let with_back = self.screen != Screen::Servers;
 
-        let drag = ui.interact(
-            rect,
-            Id::unique("konserva_title_drag"),
-            Sense::click_and_drag(),
-        );
-        if drag.drag_started() {
-            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
-        }
-        if drag.double_clicked() {
-            let is_max = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-            ui.ctx()
-                .send_viewport_cmd(ViewportCommand::Maximized(!is_max));
-        }
+        let mut bar = div()
+            .id("konserva_title")
+            .w_full()
+            .h(px(theme::TITLE_BAR_HEIGHT))
+            .flex()
+            .items_center()
+            .bg(pal.title_bar)
+            .border_b_1()
+            .border_color(pal.divider);
 
-        crate::components::hairline_bottom(ui, rect.left(), rect.right(), rect.bottom(), pal.divider);
-
-        let btn_w = 44.0;
-        let mut x = rect.left() + tokens::PAGE_PADDING_X;
-        if self.screen != Screen::Servers {
-            // Back is a caption-style cell, like the system buttons and the gear.
-            let back_rect = Rect::from_min_max(
-                Pos2::new(rect.left(), rect.top()),
-                Pos2::new(rect.left() + btn_w, rect.bottom()),
-            );
-            let resp = ui.interact(back_rect, Id::unique("title_back"), Sense::click());
-            let hovered = resp.hovered();
-            let pressed = resp.is_pointer_button_down_on();
-            if hovered || pressed {
-                let bg = if pressed {
-                    if pal.is_dark {
-                        Color32::from_white_alpha(10)
-                    } else {
-                        Color32::from_black_alpha(12)
-                    }
-                } else if pal.is_dark {
-                    Color32::from_white_alpha(16)
-                } else {
-                    Color32::from_black_alpha(18)
-                };
-                ui.painter().rect_filled(back_rect, CornerRadius::ZERO, bg);
-            }
-            icons::draw(
-                ui.painter(),
-                Rect::from_center_size(back_rect.center(), Vec2::splat(tokens::ICON_SIZE)),
+        if with_back {
+            let weak = this.clone();
+            bar = bar.child(caption_cell(
+                "title_back",
+                t(lang, "back"),
                 Icon::Back,
-                pal.text,
+                17.0,
                 1.8,
-            );
-            if resp.clicked() {
-                self.screen = Screen::Servers;
-            }
-            x = rect.left() + btn_w + tokens::SPACE_3;
+                pal.text,
+                &pal,
+                false,
+                None,
+                move |_, _, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.screen = Screen::Servers;
+                        app.open_popup = None;
+                        cx.notify();
+                    });
+                },
+            ));
         }
 
-        // Quiet brand mark: accent glyph without a filled tile.
-        let logo = Rect::from_center_size(Pos2::new(x + 9.0, cy), Vec2::splat(16.0));
-        icons::draw(ui.painter(), logo, Icon::Cube, pal.accent, 1.9);
-        x += 25.0;
-
-        let title = t(self.lang, "app_title");
-        let title_galley =
-            ui.painter()
-                .layout_no_wrap(title.to_string(), theme::semibold(13.0), pal.text);
-        let title_top = crate::components::align_text::galley_top(&title_galley, cy);
-        ui.painter()
-            .galley(Pos2::new(x, title_top), title_galley, pal.text);
-
-        // Window controls.
-        let mut rx = rect.right();
-        let close_rect =
-            Rect::from_min_max(Pos2::new(rx - btn_w, rect.top()), Pos2::new(rx, rect.bottom()));
-        rx -= btn_w;
-        let max_rect =
-            Rect::from_min_max(Pos2::new(rx - btn_w, rect.top()), Pos2::new(rx, rect.bottom()));
-        rx -= btn_w;
-        let min_rect =
-            Rect::from_min_max(Pos2::new(rx - btn_w, rect.top()), Pos2::new(rx, rect.bottom()));
-        rx -= btn_w;
-
-        // The settings button is a caption-style cell next to the window buttons.
-        let gear_rect =
-            Rect::from_min_max(Pos2::new(rx - btn_w, rect.top()), Pos2::new(rx, rect.bottom()));
-
-        let min_resp = ui.interact(min_rect, Id::unique("title_min"), Sense::click());
-        let max_resp = ui.interact(max_rect, Id::unique("title_max"), Sense::click());
-        let close_resp = ui.interact(close_rect, Id::unique("title_close"), Sense::click());
-        let gear_resp = ui.interact(gear_rect, Id::unique("title_gear"), Sense::click());
-
-        // Windows 11 caption buttons: flat full-height cells, no rounding.
-        // Hover: subtle white/black tint on min/max, system red on close.
-        let paint_win_btn = |painter: &egui::Painter,
-                             r: Rect,
-                             icon: Icon,
-                             hovered: bool,
-                             pressed: bool,
-                             close: bool| {
-            if hovered || pressed {
-                let bg = if close {
-                    if pressed {
-                        Color32::from_rgb(0xB0, 0x27, 0x1B)
-                    } else {
-                        Color32::from_rgb(0xC4, 0x2B, 0x1C)
-                    }
-                } else if pal.is_dark {
-                    Color32::from_white_alpha(if pressed { 10 } else { 16 })
-                } else {
-                    Color32::from_black_alpha(if pressed { 12 } else { 18 })
-                };
-                painter.rect_filled(r, CornerRadius::ZERO, bg);
-            }
-            let color = if close && (hovered || pressed) {
-                Color32::WHITE
-            } else {
-                pal.text
-            };
-            icons::draw(
-                painter,
-                Rect::from_center_size(r.center(), Vec2::splat(10.0)),
-                icon,
-                color,
-                1.0,
-            );
-        };
-
-        paint_win_btn(
-            ui.painter(),
-            min_rect,
-            Icon::WindowMin,
-            min_resp.hovered(),
-            min_resp.is_pointer_button_down_on(),
-            false,
-        );
-        paint_win_btn(
-            ui.painter(),
-            max_rect,
-            Icon::WindowMax,
-            max_resp.hovered(),
-            max_resp.is_pointer_button_down_on(),
-            false,
-        );
-        paint_win_btn(
-            ui.painter(),
-            close_rect,
-            Icon::WindowClose,
-            close_resp.hovered(),
-            close_resp.is_pointer_button_down_on(),
-            true,
+        // Only the free area next to the caption buttons drags the window.
+        // The buttons stay outside it, so clicks reach them and never move the window.
+        bar = bar.child(
+            div()
+                .id("title_drag")
+                .ml(px(12.0))
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .flex()
+                .items_center()
+                .window_control_area(WindowControlArea::Drag)
+                .child(
+                    div()
+                        .size(px(20.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .bg(pal.accent_soft())
+                        .child(icons::icon(Icon::Cube, 13.0, pal.accent, 2.0).into_any_element()),
+                )
+                .child(
+                    div()
+                        .ml(px(9.0))
+                        .text_size(px(crate::components::tokens::SUBHEADING_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(pal.text)
+                        .child(t(lang, "app_title")),
+                ),
         );
 
-        let gear_hovered = gear_resp.hovered();
-        let gear_pressed = gear_resp.is_pointer_button_down_on();
-        let gear_active = self.screen == Screen::Settings;
-        if gear_hovered || gear_pressed || gear_active {
-            let bg = if gear_pressed {
-                if pal.is_dark {
-                    Color32::from_white_alpha(10)
-                } else {
-                    Color32::from_black_alpha(12)
-                }
-            } else if gear_active && !gear_hovered {
-                pal.accent_soft()
-            } else if pal.is_dark {
-                Color32::from_white_alpha(16)
-            } else {
-                Color32::from_black_alpha(18)
-            };
-            ui.painter()
-                .rect_filled(gear_rect, CornerRadius::ZERO, bg);
-        }
-        icons::draw(
-            ui.painter(),
-            Rect::from_center_size(gear_rect.center(), Vec2::splat(tokens::ICON_SIZE)),
+        // Gear cell next to the window buttons.
+        let weak = this.clone();
+        bar = bar.child(caption_cell(
+            "title_gear",
+            t(lang, "settings"),
             Icon::Gear,
-            if gear_active {
-                pal.accent
-            } else {
-                pal.text
-            },
+            17.0,
             1.7,
-        );
+            if is_settings { pal.accent } else { pal.text },
+            &pal,
+            false,
+            if is_settings { Some(pal.accent_soft()) } else { None },
+            move |_, _, cx| {
+                let _ = weak.update(cx, |app, cx| {
+                    app.open_popup = None;
+                    app.screen = if app.screen == Screen::Settings {
+                        Screen::Servers
+                    } else {
+                        Screen::Settings
+                    };
+                    cx.notify();
+                });
+            },
+        ));
 
-        if min_resp.clicked() {
-            ui.ctx()
-                .send_viewport_cmd(ViewportCommand::Minimized(true));
-        }
-        if max_resp.clicked() {
-            let is_max = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-            ui.ctx()
-                .send_viewport_cmd(ViewportCommand::Maximized(!is_max));
-        }
-        if close_resp.clicked() {
-            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
-        }
-        if gear_resp.clicked() {
-            self.screen = if self.screen == Screen::Settings {
-                Screen::Servers
-            } else {
-                Screen::Settings
-            };
-        }
+        bar = bar
+            .child(
+                caption_cell(
+                    "title_min",
+                    t(lang, "minimize"),
+                    Icon::WindowMin,
+                    10.0,
+                    1.2,
+                    pal.text,
+                    &pal,
+                    false,
+                    None,
+                    |_, window, _| window.minimize_window(),
+                )
+                .window_control_area(WindowControlArea::Min),
+            )
+            .child(
+                caption_cell(
+                    "title_max",
+                    t(lang, "maximize"),
+                    Icon::WindowMax,
+                    10.0,
+                    1.2,
+                    pal.text,
+                    &pal,
+                    false,
+                    None,
+                    |_, window, _| window.zoom_window(),
+                )
+                .window_control_area(WindowControlArea::Max),
+            )
+            .child({
+                let weak = this.clone();
+                caption_cell(
+                    "title_close",
+                    t(lang, "close"),
+                    Icon::WindowClose,
+                    10.0,
+                    1.2,
+                    pal.text,
+                    &pal,
+                    true,
+                    None,
+                    move |_, window, cx| {
+                        let _ = weak.update(cx, |app, _| app.request_close(window));
+                    },
+                )
+                .window_control_area(WindowControlArea::Close)
+            });
+        bar
     }
 }

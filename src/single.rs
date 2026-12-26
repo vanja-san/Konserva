@@ -67,6 +67,19 @@ pub fn focus_existing() {
     }
 }
 
+/// Hides the window from the taskbar and Alt-Tab; the process stays alive in the tray.
+pub fn hide_window(window: &gpui::Window) {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+        let hwnd = crate::pickers::hwnd(window);
+        if !hwnd.is_null() {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+    let _ = window;
+}
+
 /// Brings this instance's window to the foreground (used by the tray icon).
 pub fn focus_window() {
     #[cfg(windows)]

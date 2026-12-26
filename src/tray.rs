@@ -63,8 +63,8 @@ pub fn take_events() -> Vec<TrayEvent> {
 }
 
 /// Starts the tray thread. Safe to call once.
-pub fn start(ctx: egui::Context) {
-    let _ = repaint_slot().set(Box::new(move || ctx.request_repaint()));
+pub fn start(notify: crate::notify::Notify) {
+    let _ = repaint_slot().set(Box::new(move || notify()));
     #[cfg(windows)]
     {
         static STARTED: std::sync::Once = std::sync::Once::new();
@@ -175,7 +175,7 @@ mod imp {
     fn load_app_icon(hinstance: *mut c_void) -> *mut c_void {
         unsafe {
             // Resource id 1 is the application icon added by build.rs.
-            let icon = LoadIconW(hinstance, 1usize as *const u16);
+            let icon = LoadIconW(hinstance, std::ptr::without_provenance::<u16>(1));
             if !icon.is_null() {
                 icon
             } else {
@@ -194,7 +194,7 @@ mod imp {
             data.uCallbackMessage = WM_TRAY;
             data.hIcon = icon;
             let tip = wide(tip);
-            let n = tip.len().min(data.szTip.len());
+            let n = tip.len().min(data.szTip.len().saturating_sub(1));
             data.szTip[..n].copy_from_slice(&tip[..n]);
             data
         }

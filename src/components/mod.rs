@@ -1,25 +1,20 @@
 #![allow(unused_imports)]
-//! Konserva design system.
+//! Konserva design system on top of gpui-base behavior primitives.
 //!
 //! Everything visual in the app is built from these pieces:
-//! - `tokens`   — spacing, radii, control sizes and the typography scale;
-//! - `align_text`  — horizontal text anchoring and vertical centering;
-//! - `align_items` — rows, columns, trailing groups and grid insets;
-//! - `button`   — labelled and icon buttons with variants and states;
-//! - `input`    — single-line and multiline text fields;
-//! - `dropdown` — select field with a scrollable popup;
-//! - `toggle`   — animated switch;
-//! - `badge`    — small metadata labels and counters;
-//! - `card`     — surfaces, hoverable list rows and icon tiles;
+//! - `tokens`    — spacing, radii, control sizes and the typography scale;
+//! - `button`    — labelled and icon buttons with variants and states;
+//! - `input`     — single-line and multiline text field shells;
+//! - `dropdown`  — select field with a scrollable popup;
+//! - `toggle`    — switch;
+//! - `badge`     — small metadata labels and counters;
+//! - `card`      — icon tiles;
 //! - `segmented` — segmented control for small sets of choices and page tabs;
-//! - `feedback` — spinner, progress bar and confirmation dialog;
-//! - `empty`    — empty-state placeholder;
-//! - `layout`   — page columns, sections, setting rows, footers, hairlines.
-//!
-//! Screens must use these components and tokens instead of raw sizes and colors.
+//! - `feedback`  — spinner and progress bar;
+//! - `empty`     — empty-state placeholder;
+//! - `tooltip`   — styled card for native hover tooltips;
+//! - `layout`    — page columns, sections, setting rows, footers, hairlines.
 
-pub mod align_items;
-pub mod align_text;
 pub mod badge;
 pub mod button;
 pub mod card;
@@ -31,22 +26,26 @@ pub mod layout;
 pub mod segmented;
 pub mod tokens;
 pub mod toggle;
+pub mod tooltip;
 
-pub use align_items::{centered_row, column, row, row_split, trailing};
-pub use align_text::{paint_in, paint_left, paint_right, paint_truncated_in, TextAnchor};
-pub use badge::{badge, paint_badge, BadgeTone};
-pub use button::{
-    button, button_width, icon_button, icon_button_active, Button, ButtonSize, ButtonVariant,
-    ControlState,
-};
-pub use card::{card, card_frame, list_card, paint_tile, ListCard, TileTone};
-pub use dropdown::{dropdown, dropdown_loading, dropdown_width, select_index};
+pub use badge::{BADGE_HEIGHT, BadgeTone, badge};
+pub use button::{ButtonSize, ButtonVariant, button};
+pub use card::{TileTone, tile};
+pub use dropdown::{dropdown, dropdown_width};
 pub use empty::empty_state;
-pub use feedback::{confirm_dialog, progress_bar, spinner};
-pub use input::{multiline_input, text_input};
-pub use layout::{
-    action_row, card_row, footer_bar, group_title, hairline_bottom, hairline_top, muted, page,
-    section, setting_row,
-};
-pub use segmented::{segmented, Segment};
-pub use toggle::{toggle, toggle_painted};
+pub use feedback::{progress_bar, spinner};
+pub use input::{input_field, input_field_disabled, search_field, textarea_field};
+pub use layout::{action_row, card_row, footer_bar, group_title, section, setting_row};
+pub use segmented::{Segment, segmented};
+pub use toggle::{TOGGLE_HEIGHT, TOGGLE_WIDTH, toggle};
+pub use tooltip::tooltip;
+
+/// String element id.
+pub fn eid(name: impl Into<String>) -> gpui::ElementId {
+    gpui::ElementId::Name(name.into().into())
+}
+
+/// Name + index element id.
+pub fn eid_n(name: &str, n: usize) -> gpui::ElementId {
+    gpui::ElementId::NamedInteger(name.into(), n as u64)
+}

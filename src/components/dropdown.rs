@@ -1,264 +1,283 @@
-//! Dropdown (select) component with a scrollable popup list.
+//! Dropdown (select) component built on gpui-base's Popover: the trigger keeps
+//! the field look, the popup is a scrollable list of choices with a scrollbar.
 
-use egui::{
-    Align2, Area, Color32, CornerRadius, Frame, Id, Margin, Order, Pos2, Rect, Sense, Shadow,
-    Stroke, StrokeKind, Ui, Vec2,
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    Anchor, App, Entity, IntoElement, ScrollEvent, ScrollHandle, Window, div, prelude::*, px,
+};
+use gpui_base::{
+    Button as BaseButton, Disableable as _, Popover, PopoverState, Scrollbar, ScrollbarMode,
+    Selectable as _,
 };
 
-use super::align_text::{self, TextAnchor};
-use super::button::ControlState;
-use super::tokens;
+use super::{eid, tokens};
 use crate::icons::{self, Icon};
 use crate::theme::Palette;
 
-/// Index of `value` in `items`, or 0 when it is missing.
-pub fn select_index<T: PartialEq>(items: &[T], value: &T) -> usize {
-    items.iter().position(|x| x == value).unwrap_or(0)
-}
+const BAR_IDLE: Duration = Duration::from_millis(1200);
+const SCROLLBAR_GUTTER: f32 = 6.0;
 
 /// Width that fits the longest item of a dropdown list.
-pub fn dropdown_width(ui: &Ui, items: &[String]) -> f32 {
-    let max = items
-        .iter()
-        .map(|s| align_text::width(ui.painter(), s, tokens::body()))
-        .fold(0.0_f32, f32::max);
-    (max + 40.0).clamp(88.0, 190.0).ceil()
+pub fn dropdown_width(items: &[String]) -> f32 {
+    let chars = items.iter().map(|s| s.chars().count()).max().unwrap_or(0) as f32;
+    (chars * 7.2 + 40.0).clamp(88.0, 190.0).ceil()
 }
 
-/// Fluent select field: filled rounded box with a subtle border, a lighter
-/// hover fill and a 2 px accent line on the bottom edge while the list is open.
-fn paint_field_surface(
-    painter: &egui::Painter,
-    pal: &Palette,
-    rect: Rect,
+#[derive(Default)]
+struct ScrollUi {
     hovered: bool,
-    open: bool,
-    enabled: bool,
-) {
-    let radius = CornerRadius::same(tokens::RADIUS_MD);
-    let fill = if enabled && (hovered || open) {
-        pal.input_bg_hover
-    } else {
-        pal.input_bg
-    };
-    let border = if !enabled {
-        pal.divider
-    } else if hovered || open {
-        pal.border_strong
-    } else {
-        pal.border
-    };
-    painter.rect_filled(rect, radius, fill);
-    painter.rect_stroke(
-        rect,
-        radius,
-        Stroke::new(1.0, border),
-        StrokeKind::Inside,
-    );
-    if open && enabled {
-        super::input::focus_ring(painter, rect, pal);
+    last_scroll: Option<Instant>,
+}
+
+impl ScrollUi {
+    fn visible(&self, now: Instant) -> bool {
+        self.hovered || self.last_scroll.is_some_and(|t| now.duration_since(t) < BAR_IDLE)
     }
 }
 
-fn field_text_rect(rect: Rect) -> Rect {
-    let text_right = rect.right() - tokens::CONTROL_PADDING_X - 14.0 - tokens::SPACE_2;
-    Rect::from_min_max(
-        Pos2::new(rect.left() + tokens::CONTROL_PADDING_X, rect.top()),
-        Pos2::new(text_right.max(rect.left() + tokens::CONTROL_PADDING_X + 8.0), rect.bottom()),
-    )
+thread_local! {
+    /// One persistent scroll handle per dropdown id, so the list keeps its
+    /// offset and the scrollbar can track the viewport across frames.
+    static LIST_SCROLL: RefCell<HashMap<&'static str, ScrollHandle>> =
+        RefCell::new(HashMap::new());
+    static SCROLL_UI: RefCell<HashMap<&'static str, ScrollUi>> = RefCell::new(HashMap::new());
 }
 
-/// Dropdown field shown while its list is preloading: same shell, loading text
-/// and a spinner in the chevron slot.
-pub fn dropdown_loading(ui: &mut Ui, pal: &Palette, text: &str, width: f32) {
-    let (rect, _) =
-        ui.allocate_exact_size(Vec2::new(width, tokens::CONTROL_HEIGHT), Sense::hover());
-    let painter = ui.painter();
-    paint_field_surface(painter, pal, rect, false, false, false);
-    align_text::paint_truncated_in(
-        painter,
-        field_text_rect(rect),
-        text,
-        tokens::body(),
-        pal.text_secondary,
-        TextAnchor::Left,
-    );
-    let icon_rect = Rect::from_center_size(
-        Pos2::new(rect.right() - tokens::CONTROL_PADDING_X - 7.0, rect.center().y),
-        Vec2::splat(14.0),
-    );
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect));
-    super::feedback::spinner(&mut child, pal, 14.0);
+fn list_scroll_handle(id: &'static str) -> ScrollHandle {
+    LIST_SCROLL.with(|map| {
+        map.borrow_mut()
+            .entry(id)
+            .or_insert_with(ScrollHandle::new)
+            .clone()
+    })
 }
 
-/// Dropdown field. Returns the newly selected index when it changed.
-pub fn dropdown(
-    ui: &mut Ui,
-    pal: &Palette,
-    id: Id,
-    current: &str,
-    width: f32,
-    items: &[String],
-) -> Option<usize> {
-    let enabled = ui.is_enabled();
-    let (rect, resp) =
-        ui.allocate_exact_size(Vec2::new(width, tokens::CONTROL_HEIGHT), Sense::click());
-    let open_id = id.with("open");
-    let mut open = ui
-        .ctx()
-        .data_mut(|d| d.get_temp::<bool>(open_id))
-        .unwrap_or(false);
-    if !enabled {
-        open = false;
-    }
-    if enabled && resp.clicked() {
-        open = !open;
-    }
+fn scroll_ui_visible(id: &'static str, now: Instant) -> bool {
+    SCROLL_UI.with(|map| map.borrow().get(id).is_some_and(|ui| ui.visible(now)))
+}
 
-    let painter = ui.painter();
-    paint_field_surface(painter, pal, rect, resp.hovered(), open, enabled);
-    align_text::paint_truncated_in(
-        painter,
-        field_text_rect(rect),
-        current,
-        tokens::body(),
-        if enabled { pal.text } else { pal.text_tertiary },
-        TextAnchor::Left,
-    );
-    icons::draw(
-        painter,
-        Rect::from_center_size(
-            Pos2::new(
-                rect.right() - tokens::CONTROL_PADDING_X - 7.0,
-                rect.center().y,
-            ),
-            Vec2::splat(14.0),
-        ),
-        Icon::ChevronDown,
-        if open {
-            pal.accent
-        } else if resp.hovered() && enabled {
-            pal.text
+fn reset_scroll_ui(id: &'static str) {
+    SCROLL_UI.with(|map| {
+        map.borrow_mut().remove(id);
+    });
+}
+
+fn set_scroll_hovered(id: &'static str, hovered: bool) -> bool {
+    SCROLL_UI.with(|map| {
+        let mut map = map.borrow_mut();
+        let ui = map.entry(id).or_default();
+        if ui.hovered == hovered {
+            false
         } else {
-            pal.text_tertiary
-        },
-        1.7,
-    );
-
-    let mut chosen = None;
-    if open {
-        let popup_width = width.max(150.0);
-        let screen = ui.ctx().content_rect();
-        // Open upward when there is not enough room below the field, and keep
-        // the popup inside the window horizontally.
-        let open_up = screen.bottom() - rect.bottom() < 190.0;
-        let popup_x = rect
-            .left()
-            .min(screen.right() - popup_width - tokens::SPACE_2)
-            .max(screen.left() + tokens::SPACE_2);
-        let (pivot, popup_pos) = if open_up {
-            (
-                Align2::LEFT_BOTTOM,
-                Pos2::new(popup_x, rect.top() - tokens::SPACE_1 - 1.0),
-            )
-        } else {
-            (
-                Align2::LEFT_TOP,
-                Pos2::new(popup_x, rect.bottom() + tokens::SPACE_1 + 1.0),
-            )
-        };
-        let area = Area::new(id.with("popup"))
-            .order(Order::Foreground)
-            .pivot(pivot)
-            .fixed_pos(popup_pos)
-            .show(ui.ctx(), |ui| {
-                Frame::new()
-                    .fill(pal.popup_bg)
-                    .stroke(Stroke::new(1.0, pal.border))
-                    .corner_radius(CornerRadius::same(tokens::RADIUS_LG))
-                    .shadow(Shadow {
-                        offset: [0, 6],
-                        blur: 20,
-                        spread: 0,
-                        color: Color32::from_black_alpha(if pal.is_dark { 80 } else { 30 }),
-                    })
-                    .inner_margin(Margin::same(tokens::POPUP_PADDING as i8))
-                    .show(ui, |ui| {
-                        // Subtract padding and the 1 px border on both sides, so the
-                        // popup outer edges match the field outer edges exactly.
-                        let list_width = popup_width - 2.0 * tokens::POPUP_PADDING - 2.0;
-                        ui.set_width(list_width);
-                        egui::ScrollArea::vertical()
-                            .max_height(tokens::POPUP_MAX_HEIGHT)
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 2.0;
-                                let mut clicked = None;
-                                for (idx, item) in items.iter().enumerate() {
-                                    let (r, item_resp) = ui.allocate_exact_size(
-                                        Vec2::new(list_width, tokens::POPUP_ITEM_HEIGHT),
-                                        Sense::click(),
-                                    );
-                                    let selected = item == current;
-                                    let bg = if item_resp.hovered() {
-                                        Some(pal.hover)
-                                    } else if selected {
-                                        Some(pal.selected)
-                                    } else {
-                                        None
-                                    };
-                                    if let Some(bg) = bg {
-                                        ui.painter().rect_filled(
-                                            r,
-                                            CornerRadius::same(tokens::RADIUS_SM),
-                                            bg,
-                                        );
-                                    }
-                                    // Text inset: popup padding + item padding = field text padding.
-                                    let text_rect = r.shrink2(Vec2::new(
-                                        tokens::POPUP_ITEM_PADDING_X,
-                                        0.0,
-                                    ));
-                                    align_text::paint_truncated_in(
-                                        ui.painter(),
-                                        text_rect,
-                                        item,
-                                        if selected {
-                                            tokens::body_strong()
-                                        } else {
-                                            tokens::body()
-                                        },
-                                        if selected { pal.accent } else { pal.text },
-                                        TextAnchor::Left,
-                                    );
-                                    if item_resp.clicked() {
-                                        clicked = Some(idx);
-                                    }
-                                }
-                                clicked
-                            })
-                            .inner
-                    })
-                    .inner
-            });
-
-        if let Some(idx) = area.inner {
-            chosen = Some(idx);
-            open = false;
-        } else if ui.input(|i| i.pointer.any_click()) {
-            let pointer = ui.input(|i| i.pointer.interact_pos());
-            let inside_popup = pointer
-                .map(|p| area.response.rect.contains(p))
-                .unwrap_or(false);
-            let inside_button = pointer.map(|p| rect.contains(p)).unwrap_or(false);
-            if !inside_popup && !inside_button {
-                open = false;
-            }
+            ui.hovered = hovered;
+            true
         }
+    })
+}
+
+fn mark_scrolled(id: &'static str) {
+    SCROLL_UI.with(|map| {
+        map.borrow_mut().entry(id).or_default().last_scroll = Some(Instant::now());
+    });
+}
+
+fn schedule_bar_redraw(view: Entity<PopoverState>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(BAR_IDLE).await;
+        view.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
+}
+
+/// Controlled dropdown.
+///
+/// `on_open_change` reports open/close requests (trigger click, outside click,
+/// Escape); `on_pick` reports the chosen index.
+#[allow(clippy::too_many_arguments)]
+pub fn dropdown(
+    id: &'static str,
+    current: String,
+    selected_idx: usize,
+    width: f32,
+    items: Vec<String>,
+    open: bool,
+    pal: &Palette,
+    enabled: bool,
+    on_open_change: impl Fn(bool, &mut Window, &mut gpui::App) + 'static,
+    on_pick: impl Fn(usize, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let pal = *pal;
+    let _ = &current;
+    let trigger = BaseButton::new(eid(format!("{id}:trigger")))
+        .h(px(tokens::CONTROL_HEIGHT))
+        .when(width > 0.0, |b| b.w(px(width)))
+        .when(width <= 0.0, |b| b.w_full())
+        .px(px(tokens::CONTROL_PADDING_X))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(6.0))
+        .rounded(px(tokens::RADIUS_MD))
+        .bg(if open { pal.input_bg_hover } else { pal.input_bg })
+        .border_1()
+        .border_color(if open { pal.border_strong } else { pal.border })
+        .text_size(px(tokens::BODY_SIZE))
+        .text_color(if enabled { pal.text } else { pal.text_tertiary })
+        .disabled(!enabled)
+        .when(enabled, |b| {
+            b.cursor(gpui::CursorStyle::PointingHand)
+                .hover(move |s| s.bg(pal.input_bg_hover).border_color(pal.border_strong))
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(current),
+        )
+        .child(icons::icon(Icon::ChevronDown, 14.0, pal.text_tertiary, 1.7).into_any_element());
+
+    let popup_width = if width > 0.0 { width.max(150.0) } else { 200.0 };
+    let on_pick = Rc::new(on_pick);
+    let handle = list_scroll_handle(id);
+    if !open {
+        reset_scroll_ui(id);
     }
-    ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
-    if resp.hovered() && enabled {
-        let _ = ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    chosen
+    let scrollable = items.len() as f32 * (tokens::POPUP_ITEM_HEIGHT + 1.0) - 1.0
+        + 2.0 * tokens::POPUP_PADDING
+        > tokens::POPUP_MAX_HEIGHT;
+    Popover::new(eid(format!("{id}:popover")))
+        .anchor(Anchor::TopLeft)
+        .offset(px(tokens::SPACE_1 + 1.0))
+        .open(open)
+        .on_open_change(move |is_open, window, cx| on_open_change(*is_open, window, cx))
+        .trigger(trigger.open(open))
+        .content(move |_state, _window, cx| {
+            let items = items.clone();
+            let on_pick = on_pick.clone();
+            let handle = handle.clone();
+            let view = cx.entity();
+            let bar_visible = scrollable && scroll_ui_visible(id, Instant::now());
+            let right_pad = if bar_visible {
+                tokens::POPUP_PADDING + SCROLLBAR_GUTTER
+            } else {
+                tokens::POPUP_PADDING
+            };
+            let list = div()
+                .id(eid(format!("{id}:list")))
+                .w_full()
+                .max_h(px(tokens::POPUP_MAX_HEIGHT))
+                .overflow_y_scroll()
+                .track_scroll(&handle)
+                .rounded(px(tokens::RADIUS_LG))
+                .on_hover({
+                    let view = view.clone();
+                    move |hovered, _window, cx| {
+                        if *hovered {
+                            if set_scroll_hovered(id, true) {
+                                view.update(cx, |_, cx| cx.notify());
+                            }
+                        } else {
+                            // Let the timer redraw after idle so the bar does not vanish on leave.
+                            set_scroll_hovered(id, false);
+                            schedule_bar_redraw(view.clone(), cx);
+                        }
+                    }
+                })
+                .on_scroll({
+                    let view = view.clone();
+                    move |_event: &ScrollEvent, _window, cx| {
+                        mark_scrolled(id);
+                        view.update(cx, |_, cx| cx.notify());
+                        schedule_bar_redraw(view.clone(), cx);
+                    }
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .py(px(tokens::POPUP_PADDING))
+                        .pl(px(tokens::POPUP_PADDING))
+                        .pr(px(right_pad))
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .children(items.iter().enumerate().map(|(idx, item)| {
+                            let selected = idx == selected_idx;
+                            let on_pick = on_pick.clone();
+                            div()
+                                .id(super::eid_n(&format!("{id}:item"), idx))
+                                .flex_none()
+                                .w_full()
+                                .h(px(tokens::POPUP_ITEM_HEIGHT))
+                                .px(px(tokens::POPUP_ITEM_PADDING_X))
+                                .flex()
+                                .items_center()
+                                // Concentric with the popup: outer radius minus popup padding.
+                                .rounded(px(tokens::RADIUS_MD))
+                                .cursor(gpui::CursorStyle::PointingHand)
+                                .text_size(px(tokens::CAPTION_SIZE))
+                                .font_weight(if selected {
+                                    gpui::FontWeight::SEMIBOLD
+                                } else {
+                                    gpui::FontWeight::NORMAL
+                                })
+                                .text_color(if selected {
+                                    pal.accent
+                                } else {
+                                    pal.text
+                                })
+                                .when(selected, |d| d.bg(pal.selected))
+                                .hover(move |s| if selected { s } else { s.bg(pal.hover) })
+                                .child(item.clone())
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    on_pick(idx, window, cx);
+                                })
+                                .into_any_element()
+                        })),
+                );
+            let mut popup = div()
+                .relative()
+                .w(px(popup_width))
+                .rounded(px(tokens::RADIUS_LG))
+                .bg(pal.popup_bg)
+                .border_1()
+                .border_color(pal.border_strong)
+                .shadow_lg()
+                .child(list);
+            if scrollable && bar_visible {
+                popup = popup.child(
+                    Scrollbar::vertical(&handle)
+                        .mode(ScrollbarMode::Always)
+                        .styles(move |s| {
+                            s.track(|t| t.bg(gpui::transparent_black()).width(px(10.0)))
+                                .thumb(move |t| {
+                                    t.bg(pal.text_tertiary.opacity(0.7))
+                                        .width(px(4.0))
+                                        .inset(px(3.0))
+                                        .radius(px(2.0))
+                                })
+                                .thumb_hover(move |t| {
+                                    t.bg(pal.text_secondary)
+                                        .width(px(8.0))
+                                        .inset(px(1.0))
+                                        .radius(px(4.0))
+                                })
+                                .thumb_active(move |t| {
+                                    t.bg(pal.text_secondary)
+                                        .width(px(8.0))
+                                        .inset(px(1.0))
+                                        .radius(px(4.0))
+                                })
+                        }),
+                );
+            }
+            popup
+        })
 }

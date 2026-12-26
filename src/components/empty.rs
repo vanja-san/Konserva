@@ -1,45 +1,49 @@
 //! Empty-state placeholder: icon tile, title and hint, vertically centered.
 
-use egui::{Pos2, Rect, Sense, Ui, Vec2};
+use gpui::{Div, IntoElement, SharedString, div, prelude::*, px};
 
-use super::align_text::{self, TextAnchor};
-use super::card::{paint_tile, TileTone};
+use super::card::{TileTone, tile};
 use super::tokens;
 use crate::icons::Icon;
 use crate::theme::Palette;
 
-/// Paints an empty state across the remaining area of `ui`.
-pub fn empty_state(ui: &mut Ui, pal: &Palette, icon: Icon, title: &str, hint: &str) {
-    let rect = ui.available_rect_before_wrap();
-    let center = rect.center();
-    let tile = Rect::from_center_size(Pos2::new(center.x, center.y - 44.0), Vec2::splat(56.0));
-    paint_tile(ui.painter(), tile, pal, TileTone::Neutral, icon, 26.0);
-    let row_w = (rect.width() - 2.0 * tokens::PAGE_PADDING_X).max(120.0);
-    let title_rect = Rect::from_center_size(
-        Pos2::new(center.x, center.y + 4.0),
-        Vec2::new(row_w, 22.0),
-    );
-    align_text::paint_truncated_in(
-        ui.painter(),
-        title_rect,
-        title,
-        tokens::subheading(),
-        pal.text_secondary,
-        TextAnchor::Center,
-    );
-    if !hint.is_empty() {
-        let hint_rect = Rect::from_center_size(
-            Pos2::new(center.x, center.y + 26.0),
-            Vec2::new(row_w, 20.0),
-        );
-        align_text::paint_truncated_in(
-            ui.painter(),
-            hint_rect,
-            hint,
-            tokens::caption(),
-            pal.text_tertiary,
-            TextAnchor::Center,
-        );
-    }
-    ui.allocate_rect(rect, Sense::hover());
+/// Empty state filling the remaining area of a screen.
+pub fn empty_state(
+    pal: &Palette,
+    icon: Icon,
+    title: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+) -> Div {
+    let hint = hint.into();
+    div()
+        .w_full()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(tokens::SPACE_3))
+        .child(tile(TileTone::Neutral, icon, 48.0, 22.0, pal))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(tokens::TITLE_DESC_GAP))
+                .child(
+                    div()
+                        .text_size(px(tokens::SUBHEADING_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(pal.text_secondary)
+                        .child(title.into()),
+                )
+                .when(!hint.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_size(px(tokens::CAPTION_SIZE))
+                            .text_color(pal.text_tertiary)
+                            .child(hint),
+                    )
+                }),
+        )
 }

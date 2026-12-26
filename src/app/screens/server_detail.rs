@@ -1,119 +1,162 @@
-use egui::{
-    Align, CornerRadius, Frame, Id, Layout, Margin, Pos2, Rect, RichText, ScrollArea, Sense,
-    Ui, Vec2,
+use gpui::{
+    AnyElement, Context, FontWeight, IntoElement, Window, div, prelude::*, px,
 };
 
 use super::super::{App, Screen, ToastKind};
+use crate::components::button::{ButtonSize, ButtonVariant, button};
+use crate::components::tokens;
+use crate::components::{Segment, footer_bar, input_field, segmented, tooltip};
 use crate::i18n::t;
 use crate::icons::{self, Icon};
 use crate::model::{ModLoaderType, ServerStatus};
 use crate::process::LineKind;
 use crate::server_ops;
 use crate::theme;
-use crate::components::{self, tokens, ButtonVariant};
 
 impl App {
-    pub(super) fn server_detail_screen(&mut self, ui: &mut Ui, server_id: &str) {
+    pub(crate) fn server_detail_screen(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        server_id: &str,
+    ) -> impl IntoElement {
         let pal = self.palette;
         let lang = self.lang;
         let Some(server) = self.servers.iter().find(|s| s.id == server_id).cloned() else {
             self.screen = Screen::Servers;
-            return;
+            return div();
         };
-
-        let renaming_this = matches!(&self.renaming, Some((id, _)) if id == server_id);
+        let weak = cx.entity().downgrade();
         let status = self.processes.status(&server.id);
         let active = matches!(
             status,
             ServerStatus::Starting | ServerStatus::Running | ServerStatus::Stopping
         );
 
-        ui.add_space(tokens::PAGE_PADDING_TOP);
-        ui.horizontal(|ui| {
-            ui.add_space(tokens::PAGE_PADDING_X);
-            if renaming_this {
-                let mut buf = self
-                    .renaming
-                    .as_ref()
-                    .map(|(_, b)| b.clone())
-                    .unwrap_or_default();
-                let resp = components::text_input(
-                    ui,
-                    &pal,
-                    Id::unique("rename_input"),
-                    &mut buf,
-                    &server.name,
-                    230.0,
-                );
-                if let Some((_, b)) = self.renaming.as_mut() {
-                    *b = buf.clone();
-                }
-                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    self.commit_rename(ui.ctx(), server_id);
-                }
-                ui.add_space(4.0);
-                if components::button(ui, &pal, "", Some(Icon::Check), ButtonVariant::Primary).clicked()
-                {
-                    self.commit_rename(ui.ctx(), server_id);
-                }
-                ui.add_space(4.0);
-                if components::button(ui, &pal, "", Some(Icon::Close), ButtonVariant::Secondary)
-                    .clicked()
-                {
-                    self.renaming = None;
-                }
-            } else {
-                components::align_items::column(ui, tokens::SPACE_1, |ui| {
-                    let (name_rect, _) =
-                        ui.allocate_exact_size(Vec2::new(300.0, 24.0), Sense::hover());
-                    components::align_text::paint_truncated_in(
-                        ui.painter(),
-                        name_rect,
-                        &server.name,
-                        tokens::title(),
-                        pal.text,
-                        components::TextAnchor::Left,
-                    );
-                    // Quiet metadata line: version · loader · port.
-                    components::align_items::row(ui, 6.0, |ui| {
-                        let meta = |ui: &mut Ui, text: String, color| {
-                            ui.label(RichText::new(text).font(tokens::caption_medium()).color(color));
-                        };
-                        meta(ui, server.mc_version.clone(), pal.text_secondary);
-                        meta(ui, "·".to_string(), pal.text_tertiary);
-                        meta(ui, server.loader_type().display_name().to_string(), pal.text_secondary);
-                        meta(ui, "·".to_string(), pal.text_tertiary);
-                        meta(
-                            ui,
-                            format!("{} {}", t(lang, "port"), server.port),
-                            pal.text_tertiary,
-                        );
-                    });
-                });
-            }
+        // Header: name + metadata on the left, actions on the right.
+        let weak_trash = weak.clone();
+        let id_trash = server.id.clone();
+        let weak_folder = weak.clone();
+        let path_folder = server.path.clone();
+        let weak_play = weak.clone();
+        let id_play = server.id.clone();
+        let play_label = if active { t(lang, "stop") } else { t(lang, "play") };
+        let play_icon = if active { Icon::Stop } else { Icon::Play };
 
-            components::align_items::trailing(ui, tokens::ACTION_GAP, |ui| {
-                ui.add_space(tokens::PAGE_PADDING_X);
-                if components::icon_button(ui, &pal, Icon::Trash, true).clicked() {
-                    self.pending_delete = Some(server.id.clone());
-                }
-                if components::icon_button(ui, &pal, Icon::Folder, false).clicked() {
-                    if server_ops::open_folder(&server.path).is_err() {
-                        self.push_toast(ui.ctx(), ToastKind::Error, t(lang, "err_open_folder"));
-                    }
-                }
-                ui.add_space(tokens::SPACE_2);
-                let label = if active { t(lang, "stop") } else { t(lang, "play") };
-                let icon = if active { Icon::Stop } else { Icon::Play };
-                if components::button(ui, &pal, label, Some(icon), ButtonVariant::Primary).clicked() {
-                    self.toggle_server(ui.ctx(), &server.id);
-                }
-            });
-        });
+        let header = div()
+            .w_full()
+            .px(px(tokens::PAGE_PADDING_X))
+            .pt(px(tokens::PAGE_PADDING_TOP))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(tokens::SPACE_2))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(tokens::TITLE_DESC_GAP))
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(tokens::TITLE_SIZE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.text)
+                            .child(server.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .text_size(px(tokens::CAPTION_SIZE))
+                            .font_weight(FontWeight::MEDIUM)
+                            .whitespace_nowrap()
+                            .child(
+                                div()
+                                    .text_color(pal.text_secondary)
+                                    .child(server.mc_version.clone()),
+                            )
+                            .child(div().text_color(pal.text_tertiary).child("·"))
+                            .child(
+                                div()
+                                    .text_color(pal.text_secondary)
+                                    .child(server.loader_type().display_name()),
+                            )
+                            .child(div().text_color(pal.text_tertiary).child("·"))
+                            .child(
+                                div()
+                                    .text_color(pal.text_tertiary)
+                                    .child(format!("{} {}", t(lang, "port"), server.port)),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::ACTION_GAP))
+                    .child(
+                        button(
+                            "detail_trash",
+                            "",
+                            Some(Icon::Trash),
+                            ButtonVariant::IconDanger,
+                            ButtonSize::Md,
+                            &pal,
+                            true,
+                        )
+                        .tooltip(tooltip(t(lang, "delete"), &pal))
+                        .on_click(move |_, _, cx| {
+                            let _ = weak_trash.update(cx, |app, cx| {
+                                app.pending_delete = Some(id_trash.clone());
+                                cx.notify();
+                            });
+                        }),
+                    )
+                    .child(
+                        button(
+                            "detail_folder",
+                            "",
+                            Some(Icon::Folder),
+                            ButtonVariant::Icon,
+                            ButtonSize::Md,
+                            &pal,
+                            true,
+                        )
+                        .tooltip(tooltip(t(lang, "open_folder"), &pal))
+                        .on_click(move |_, _, cx| {
+                            let _ = weak_folder.update(cx, |app, cx| {
+                                if server_ops::open_folder(&path_folder).is_err() {
+                                    let msg = t(app.lang, "err_open_folder");
+                                    app.push_toast(cx, ToastKind::Error, msg);
+                                }
+                            });
+                        }),
+                    )
+                    .child(
+                        button(
+                            "detail_play",
+                            play_label,
+                            Some(play_icon),
+                            ButtonVariant::Primary,
+                            ButtonSize::Md,
+                            &pal,
+                            true,
+                        )
+                        .on_click(move |_, _, cx| {
+                            let _ = weak_play.update(cx, |app, cx| {
+                                app.toggle_server(cx, &id_play);
+                            });
+                        }),
+                    ),
+            );
 
-        ui.add_space(tokens::SPACE_3);
-
-        // Tab bar
+        // Page switcher: console, add-ons, settings, properties.
         let addons_label = match server.loader_type() {
             ModLoaderType::Paper => Some(t(lang, "tab_plugins")),
             ModLoaderType::Vanilla => None,
@@ -122,180 +165,226 @@ impl App {
         if self.detail_tab == 1 && addons_label.is_none() {
             self.detail_tab = 0;
         }
-        // Page switcher as one segmented control: console, add-ons, settings, properties.
-        let mut items: Vec<components::Segment> =
-            vec![components::Segment::text(t(lang, "tab_console"))];
+        let mut items: Vec<Segment> = vec![Segment::text(t(lang, "tab_console"))];
         let mut tab_ids: Vec<usize> = vec![0];
         if let Some(label) = addons_label {
-            items.push(components::Segment::text(label));
+            items.push(Segment::text(label));
             tab_ids.push(1);
         }
-        items.push(components::Segment::icon(Icon::Gear));
+        items.push(Segment::text(t(lang, "tab_settings")));
         tab_ids.push(2);
-        items.push(components::Segment::icon(Icon::File));
+        items.push(Segment::text(t(lang, "tab_properties")));
         tab_ids.push(3);
         let selected = tab_ids
             .iter()
             .position(|&id| id == self.detail_tab)
             .unwrap_or(0);
-        let mut chosen: Option<usize> = None;
-        // Full-width switcher: text tabs fill the bar, icon tabs sit at the right edge.
-        let bar_w = (ui.available_width() - 2.0 * tokens::PAGE_PADDING_X).max(120.0);
-        ui.horizontal(|ui| {
-            ui.add_space(tokens::PAGE_PADDING_X);
-            if let Some(i) = components::segmented(
-                ui,
-                &pal,
-                Id::unique("detail_pages"),
-                selected,
-                &items,
-                bar_w,
-            ) {
-                chosen = Some(tab_ids[i]);
-            }
-        });
-        if let Some(id) = chosen {
-            if id == 3 {
-                self.load_properties(&server.id, Some(super::PropStatus::Loaded));
-            }
-            self.detail_tab = id;
-        }
-        ui.add_space(tokens::SPACE_3);
+        let weak_tab = weak.clone();
+        let tab_ids_click = tab_ids.clone();
+        let id_tab = server.id.clone();
+        let bar_w = (f32::from(window.viewport_size().width) - 2.0 * tokens::PAGE_PADDING_X).max(120.0);
+        let tabs = segmented(
+            "detail_pages",
+            selected,
+            items,
+            Some(bar_w),
+            &pal,
+            true,
+            move |idx, _, _, cx| {
+                let id = tab_ids_click.get(idx).copied().unwrap_or(0);
+                let _ = weak_tab.update(cx, |app, cx| {
+                    if id == 3 && app.detail_tab != 3 {
+                        app.load_properties(&id_tab, Some(super::PropStatus::Loaded));
+                    }
+                    app.detail_tab = id;
+                    app.open_popup = None;
+                    cx.notify();
+                });
+            },
+        );
 
-        match self.detail_tab {
-            0 => self.console_tab(ui, &server.id, active),
+        let body: AnyElement = match self.detail_tab {
+            0 => self.console_tab(window, cx, &server.id, active),
             1 => {
                 if addons_label.is_some() {
-                    self.mods_tab(ui, &server);
+                    self.mods_tab(window, cx, &server).into_any_element()
                 } else {
-                    self.console_tab(ui, &server.id, active);
+                    self.console_tab(window, cx, &server.id, active)
                 }
             }
-            2 => self.server_settings_tab(ui, &server),
-            3 => self.properties_tab(ui, &server.id),
-            _ => {}
-        }
+            2 => self.server_settings_tab(window, cx, &server).into_any_element(),
+            3 => self.properties_tab(window, cx, &server.id).into_any_element(),
+            _ => div().into_any_element(),
+        };
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(
+                div()
+                    .w_full()
+                    .px(px(tokens::PAGE_PADDING_X))
+                    .pt(px(tokens::SPACE_2))
+                    .child(tabs),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .pt(px(tokens::SPACE_1))
+                    .child(body),
+            )
     }
 
-    fn console_tab(&mut self, ui: &mut Ui, server_id: &str, active: bool) {
+    fn console_tab(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        server_id: &str,
+        active: bool,
+    ) -> AnyElement {
         let pal = self.palette;
         let lang = self.lang;
-        let ctx = ui.ctx().clone();
+        let weak = cx.entity().downgrade();
         let wrap = self.config.console_word_wrap;
         let auto_scroll = self.config.console_auto_scroll;
 
-        // The command row exists only while the server is running.
+        let lines = self.processes.lines(server_id);
+        let revision = self.processes.console_version(server_id);
+
+        let output: AnyElement = if lines.is_empty() {
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(tokens::SPACE_2))
+                .child(icons::icon(Icon::Terminal, 26.0, pal.status_gray, 1.6).into_any_element())
+                .child(
+                    div()
+                        .text_size(px(tokens::BODY_SIZE))
+                        .text_color(pal.text_tertiary)
+                        .child(t(lang, "console_empty")),
+                )
+                .into_any_element()
+        } else {
+            if auto_scroll && revision != self.console_scroll_rev {
+                self.console_scroll.scroll_to_bottom();
+            }
+            self.console_scroll_rev = revision;
+            let rows: Vec<AnyElement> = lines
+                .iter()
+                .map(|line| {
+                    let color = match line.kind {
+                        LineKind::Normal => pal.console_text,
+                        LineKind::Info => pal.text_secondary,
+                        LineKind::Command => pal.accent,
+                        LineKind::Error => pal.danger,
+                        LineKind::Success => pal.success,
+                    };
+                    div()
+                        .font_family(theme::FONT_MONO)
+                        .text_size(px(12.0))
+                        .text_color(color)
+                        .when(wrap, |d| d.whitespace_normal())
+                        .when(!wrap, |d| d.whitespace_nowrap())
+                        .child(line.text.clone())
+                        .into_any_element()
+                })
+                .collect();
+            div()
+                .id("console_scroll")
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.console_scroll)
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .children(rows)
+                .into_any_element()
+        };
+
+        let bottom_gap = if active { 0.0 } else { tokens::SPACE_3 };
+        let console = div()
+            .flex_1()
+            .min_h(px(0.0))
+            .mx(px(tokens::PAGE_PADDING_X))
+            .mb(px(bottom_gap))
+            .p(px(tokens::SPACE_3))
+            .flex()
+            .flex_col()
+            .rounded(px(tokens::RADIUS_LG))
+            .bg(pal.console_bg)
+            .child(output);
+
+        let mut column = div().size_full().flex().flex_col().child(console);
+
         if active {
-            components::footer_bar(ui, "console_input_panel", &pal, |ui| {
-                if components::button(ui, &pal, t(lang, "clear"), None, ButtonVariant::Secondary)
-                    .clicked()
-                {
-                    self.processes.clear_console(server_id);
-                }
-                ui.add_space(tokens::SPACE_2);
-                let send_clicked =
-                    components::button(ui, &pal, t(lang, "send"), None, ButtonVariant::Primary)
-                        .clicked();
-                ui.add_space(tokens::SPACE_2);
-                let input_w = ui.available_width();
-                let resp = components::text_input(
-                    ui,
-                    &pal,
-                    Id::unique("console_command"),
-                    &mut self.console_input,
-                    t(lang, "command_placeholder"),
-                    input_w,
+            let cmd_state = self.input(
+                "console_command",
+                &self.console_input.clone(),
+                t(lang, "command_placeholder"),
+                window,
+                cx,
+            );
+            let weak_send = weak.clone();
+            let id_send = server_id.to_string();
+            let weak_clear = weak.clone();
+            let id_clear = server_id.to_string();
+            let row = div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .gap(px(tokens::SPACE_2))
+                .child(input_field(&cmd_state, &pal, window, cx).flex_1())
+                .child(
+                    button(
+                        "console_send",
+                        t(lang, "send"),
+                        None,
+                        ButtonVariant::Primary,
+                        ButtonSize::Md,
+                        &pal,
+                        true,
+                    )
+                    .on_click(move |_, _, cx| {
+                        let _ = weak_send.update(cx, |app, cx| {
+                            app.send_console_command(cx, &id_send);
+                        });
+                    }),
+                )
+                .child(
+                    button(
+                        "console_clear",
+                        t(lang, "clear"),
+                        None,
+                        ButtonVariant::Secondary,
+                        ButtonSize::Md,
+                        &pal,
+                        true,
+                    )
+                    .on_click(move |_, _, cx| {
+                        let _ = weak_clear.update(cx, |app, cx| {
+                            app.processes.clear_console(&id_clear);
+                            cx.notify();
+                        });
+                    }),
                 );
-                let enter = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if send_clicked || enter {
-                    self.send_console_command(&ctx, server_id);
-                }
-            });
+            column = column.child(footer_bar(&pal, row));
         }
 
-        let lines = self.processes.lines(server_id);
-        let avail = ui.available_rect_before_wrap();
-        // Output sits directly above the input row (no divider, no big gap).
-        let bottom_gap = if active {
-            0.0
-        } else {
-            tokens::SPACE_3
-        };
-        let outer = Rect::from_min_max(
-            Pos2::new(avail.left() + tokens::PAGE_PADDING_X, avail.top() + tokens::SPACE_2),
-            Pos2::new(
-                avail.right() - tokens::PAGE_PADDING_X,
-                avail.bottom() - bottom_gap,
-            ),
-        );
-        let mut child =
-            ui.new_child(egui::UiBuilder::new().max_rect(outer).layout(Layout::top_down(Align::Min)));
-        Frame::new()
-            .fill(pal.console_bg)
-            .corner_radius(CornerRadius::same(tokens::RADIUS_LG))
-            .inner_margin(Margin::symmetric(16, 14))
-            .show(&mut child, |ui| {
-                let inner_w = (outer.width() - 32.0).max(10.0);
-                let inner_h = (outer.height() - 28.0).max(10.0);
-                ui.set_min_size(Vec2::new(inner_w, inner_h));
-                ui.set_max_width(inner_w);
-                if lines.is_empty() {
-                    let area = ui.available_rect_before_wrap();
-                    let center = area.center();
-                    icons::draw(
-                        ui.painter(),
-                        Rect::from_center_size(
-                            Pos2::new(center.x, center.y - 26.0),
-                            Vec2::splat(26.0),
-                        ),
-                        Icon::Terminal,
-                        pal.status_gray,
-                        1.6,
-                    );
-                    components::align_text::paint_in(
-                        ui.painter(),
-                        Rect::from_center_size(Pos2::new(center.x, center.y + 10.0), Vec2::new(220.0, 20.0)),
-                        t(lang, "console_empty"),
-                        tokens::body(),
-                        pal.text_tertiary,
-                        components::TextAnchor::Center,
-                    );
-                    ui.allocate_rect(area, Sense::hover());
-                } else {
-                    ScrollArea::vertical()
-                        .id_salt(("console_scroll", server_id))
-                        .max_height(inner_h)
-                        .auto_shrink([false, false])
-                        .stick_to_bottom(auto_scroll)
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            for line in &lines {
-                                let color = match line.kind {
-                                    LineKind::Normal => pal.console_text,
-                                    LineKind::Info => pal.text_secondary,
-                                    LineKind::Command => pal.accent,
-                                    LineKind::Error => pal.danger,
-                                    LineKind::Success => pal.success,
-                                };
-                                let mode = if wrap {
-                                    egui::TextWrapMode::Wrap
-                                } else {
-                                    egui::TextWrapMode::Extend
-                                };
-                                let label = egui::Label::new(
-                                    RichText::new(&line.text)
-                                        .font(theme::mono(12.0))
-                                        .color(color),
-                                )
-                                .wrap_mode(mode);
-                                ui.add(label);
-                            }
-                        });
-                }
-            });
+        column.into_any_element()
     }
 
-    fn commit_rename(&mut self, ctx: &egui::Context, server_id: &str) {
+    pub(crate) fn commit_rename(&mut self, _window: &mut Window, cx: &mut Context<Self>, server_id: &str) {
         let Some((_, buf)) = self.renaming.clone() else {
             return;
         };
@@ -303,10 +392,10 @@ impl App {
         match server_ops::rename_server(&mut self.servers, server_id, &buf) {
             Ok(()) => {
                 self.renaming = None;
-                self.push_toast(ctx, ToastKind::Success, t(lang, "server_renamed"));
+                self.push_toast(cx, ToastKind::Success, t(lang, "server_renamed"));
             }
             Err(key) => {
-                self.push_toast(ctx, ToastKind::Error, t(lang, key));
+                self.push_toast(cx, ToastKind::Error, t(lang, key));
             }
         }
     }

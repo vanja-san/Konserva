@@ -1,21 +1,25 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
 
-use egui::{Color32, CornerRadius, Id, Pos2, Rect, RichText, ScrollArea, Sense, Ui, Vec2};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, Window, div, prelude::*, px};
 
 use super::super::{App, ToastKind};
-use crate::components::{self, tokens, BadgeTone, ButtonVariant, TileTone};
+use crate::components::badge::BadgeTone;
+use crate::components::button::{ButtonSize, ButtonVariant, button};
+use crate::components::eid_n;
+use crate::components::tokens;
+use crate::components::{
+    TileTone, badge, empty_state, spinner, tile, toggle, tooltip,
+};
 use crate::events::BgMsg;
 use crate::i18n::{t, t_fmt};
-use crate::icons::{self, Icon};
+use crate::icons::Icon;
 use crate::model::{ModLoaderType, Server};
 use crate::mods::cache::{self, ModMetadataCacheEntry, ModUpdateCacheEntry};
 use crate::mods::service::{self, AppliedUpdate, ApplyError};
 use crate::mods::{self, ModItem, ModUpdateInfo};
-use crate::theme;
 
 /// Key used for maps/caches: clean file name (no `.disabled`) in lowercase.
 pub fn clean_key(file_name: &str) -> String {
@@ -54,6 +58,8 @@ pub struct ModsUi {
     pub update_all_ok_until: f64,
     /// clean key -> time until which the "Mod updated" label stays visible.
     pub updated_until: HashMap<String, f64>,
+    /// Folder modification time of the last scan.
+    pub dir_mtime: Option<std::time::SystemTime>,
 }
 
 #[derive(Clone)]
@@ -65,46 +71,25 @@ pub struct PendingModDelete {
     pub plugin: bool,
 }
 
-#[derive(Clone, Copy)]
-enum ModsAction {
-    Toggle,
-    Delete,
-    Update,
+#[derive(Clone)]
+pub struct PendingModUpdate {
+    pub server_id: String,
+    pub jobs: Vec<(ModItem, ModUpdateInfo)>,
+    pub single_key: Option<String>,
 }
 
-fn spinner_in(ui: &mut Ui, pal: &theme::Palette, rect: Rect, size: f32) {
-    let inner = Rect::from_center_size(rect.center(), Vec2::splat(size));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-    components::spinner(&mut child, pal, size);
-}
-
-fn painted_icon_button(
-    ui: &mut Ui,
-    pal: &theme::Palette,
-    icon: Icon,
-    color: Option<Color32>,
-    enabled: bool,
-) -> egui::Response {
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(tokens::ICON_BUTTON_SIZE), sense);
-    let hovered = enabled && resp.hovered();
-    if hovered {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(tokens::RADIUS_MD), pal.hover);
+/// Stable `'static` id for a per-row control.
+fn row_id(prefix: &str, server_id: &str, idx: usize) -> &'static str {
+    static IDS: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
+    let map = IDS.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = format!("{prefix}:{server_id}:{idx}");
+    let mut guard = map.lock().unwrap();
+    if let Some(id) = guard.get(&key) {
+        return id;
     }
-    let c = color.unwrap_or(if hovered { pal.text } else { pal.text_secondary });
-    icons::draw(
-        ui.painter(),
-        Rect::from_center_size(rect.center(), Vec2::splat(tokens::ICON_SIZE)),
-        icon,
-        c.gamma_multiply(if enabled { 1.0 } else { 0.42 }),
-        1.7,
-    );
-    if enabled {
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        resp
-    }
+    let leaked: &'static str = Box::leak(key.into_boxed_str());
+    guard.insert(leaked.to_string(), leaked);
+    leaked
 }
 
 impl App {
@@ -123,6 +108,7 @@ impl App {
         let dir = Path::new(&server.path).join(folder);
         let items = mods::scan_items(&dir, self.lang);
         self.mods_ui.folder_exists = dir.is_dir();
+        self.mods_ui.dir_mtime = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
         self.mods_ui.items = items;
         self.mods_ui.folder = folder.to_string();
         let valid: HashSet<String> = self
@@ -147,7 +133,7 @@ impl App {
 
     /// Opens the mods/plugins tab for `server`: resets state when the server
     /// changed, loads the cached data and starts a background refresh.
-    pub(super) fn mods_tab_open(&mut self, ctx: &egui::Context, server: &Server) {
+    fn mods_tab_open(&mut self, cx: &mut Context<Self>, server: &Server) {
         if self.mods_ui.server_id.as_deref() == Some(server.id.as_str()) {
             return;
         }
@@ -159,6 +145,7 @@ impl App {
         let dir = Path::new(&server.path).join(folder);
         self.mods_ui.folder = folder.to_string();
         self.mods_ui.folder_exists = dir.is_dir();
+        self.mods_ui.dir_mtime = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
         self.mods_ui.items = mods::scan_items(&dir, self.lang);
 
         let cached = cache::load_cache(&server.id).unwrap_or_default();
@@ -166,33 +153,32 @@ impl App {
         for item in &self.mods_ui.items {
             let key = clean_key(&item.file_name);
             let mut have_title = false;
-            if let Some(entry) = mods::map_get_ci(&cached.titles, &key) {
-                if entry.file_size == item.file_size as i64 {
-                    have_title = true;
-                    if !entry.sha512.trim().is_empty() {
-                        self.mods_ui.hashes.insert(
-                            path_key(&item.file_path),
-                            entry.sha512.trim().to_ascii_lowercase(),
-                        );
-                    }
-                    if !entry.title.is_empty() || !entry.version.is_empty() {
-                        self.mods_ui
-                            .meta
-                            .insert(key.clone(), (entry.title.clone(), entry.version.clone()));
-                    }
+            if let Some(entry) = mods::map_get_ci(&cached.titles, &key)
+                && entry.file_size == item.file_size as i64
+            {
+                have_title = true;
+                if !entry.sha512.trim().is_empty() {
+                    self.mods_ui.hashes.insert(
+                        path_key(&item.file_path),
+                        entry.sha512.trim().to_ascii_lowercase(),
+                    );
+                }
+                if !entry.title.is_empty() || !entry.version.is_empty() {
+                    self.mods_ui
+                        .meta
+                        .insert(key.clone(), (entry.title.clone(), entry.version.clone()));
                 }
             }
             if !have_title {
                 uncached.push(item.file_path.clone());
             }
-            if let Some(entry) = mods::map_get_ci(&cached.updates, &key) {
-                if entry.file_size == item.file_size as i64 {
-                    if let Some(update) = &entry.update {
-                        let mut update = update.clone();
-                        update.file_path = item.file_path.clone();
-                        self.mods_ui.updates.insert(key.clone(), update);
-                    }
-                }
+            if let Some(entry) = mods::map_get_ci(&cached.updates, &key)
+                && entry.file_size == item.file_size as i64
+                && let Some(update) = &entry.update
+            {
+                let mut update = update.clone();
+                update.file_path = item.file_path.clone();
+                self.mods_ui.updates.insert(key.clone(), update);
             }
         }
 
@@ -206,13 +192,13 @@ impl App {
         if uncached.is_empty() && !auto_check {
             return;
         }
-        self.spawn_mods_refresh(ctx, server, uncached, auto_check, auto_check);
+        self.spawn_mods_refresh(cx, server, uncached, auto_check, auto_check);
     }
 
     /// Resolves metadata for `resolve_paths` and optionally checks updates for all items.
     fn spawn_mods_refresh(
         &mut self,
-        ctx: &egui::Context,
+        _cx: &mut Context<Self>,
         server: &Server,
         resolve_paths: Vec<String>,
         check_updates: bool,
@@ -245,7 +231,6 @@ impl App {
             .collect();
         let tx = self.bg_tx.clone();
         let client = self.http.clone();
-        let ctx = ctx.clone();
         let server_id = server.id.clone();
         let loader = server.loader_type();
         let mc_version = server.mc_version.clone();
@@ -263,10 +248,15 @@ impl App {
                 .iter()
                 .map(|(hash, path)| (path_key(path), hash.clone()))
                 .collect();
+            let path_hashes: HashMap<String, String> = computed
+                .iter()
+                .map(|(hash, path)| (path.clone(), hash.clone()))
+                .collect();
             if !ui_hashes.is_empty() {
                 let mut dto: HashMap<String, crate::events::ModMetadataDto> = HashMap::new();
                 if !resolve_paths.is_empty() {
-                    let metadata = service::resolve_metadata(&client, &resolve_paths, &computed).await;
+                    let metadata =
+                        service::resolve_metadata(&client, &resolve_paths, &path_hashes).await;
                     for (path, meta) in metadata {
                         dto.insert(
                             path,
@@ -282,21 +272,19 @@ impl App {
                     metadata: dto,
                     hashes: ui_hashes,
                 });
-                ctx.request_repaint();
             }
 
             if check_updates {
                 let result = if mods::supports_mod_updates(loader) {
-                    let updates = service::check_for_updates(
+                    service::check_for_updates(
                         &client,
                         &all_paths,
                         loader,
                         &mc_version,
                         channel,
-                        &computed,
+                        &path_hashes,
                     )
-                    .await;
-                    Ok(updates)
+                    .await
                 } else {
                     Err("mods_update_not_supported".to_string())
                 };
@@ -304,14 +292,13 @@ impl App {
                     server_id,
                     result,
                 });
-                ctx.request_repaint();
             }
         });
     }
 
     pub(crate) fn on_mods_metadata(
         &mut self,
-        _ctx: &egui::Context,
+        cx: &mut Context<Self>,
         server_id: &str,
         metadata: HashMap<String, crate::events::ModMetadataDto>,
         hashes: HashMap<String, String>,
@@ -355,11 +342,12 @@ impl App {
             self.mods_ui.meta.insert(key, (title, version));
         }
         self.save_mods_cache(server_id, false);
+        cx.notify();
     }
 
     pub(crate) fn on_mods_checked(
         &mut self,
-        ctx: &egui::Context,
+        cx: &mut Context<Self>,
         server_id: &str,
         result: Result<HashMap<String, ModUpdateInfo>, String>,
     ) {
@@ -385,9 +373,8 @@ impl App {
                 };
                 self.save_mods_cache(server_id, true);
                 if !quiet && count == 0 {
-                    let now = ctx.input(|i| i.time);
+                    let now = self.now();
                     self.mods_ui.check_ok_until = now + 1.2;
-                    ctx.request_repaint_after(Duration::from_millis(1250));
                 }
             }
             Err(err) => {
@@ -398,10 +385,11 @@ impl App {
                     } else {
                         format!("{}: {err}", t(self.lang, "mods_check_updates_error"))
                     };
-                    self.push_toast(ctx, ToastKind::Error, msg);
+                    self.push_toast(cx, ToastKind::Error, msg);
                 }
             }
         }
+        cx.notify();
     }
 
     fn save_mods_cache(&mut self, server_id: &str, checked_ok: bool) {
@@ -460,7 +448,7 @@ impl App {
 
     fn spawn_mods_update(
         &mut self,
-        ctx: &egui::Context,
+        _cx: &mut Context<Self>,
         server: &Server,
         jobs: Vec<(ModItem, ModUpdateInfo)>,
     ) {
@@ -483,7 +471,6 @@ impl App {
         };
         let tx = self.bg_tx.clone();
         let client = self.http.clone();
-        let ctx_bg = ctx.clone();
         let server_id = server.id.clone();
         self.runtime.spawn(async move {
             let cancel = Arc::new(AtomicBool::new(false));
@@ -496,7 +483,6 @@ impl App {
                     total,
                     name: update.download_file_name.clone(),
                 });
-                ctx_bg.request_repaint();
                 let result = service::apply_update(&client, &update, &backup_dir, &cancel).await;
                 match &result {
                     Ok(_) => success_count += 1,
@@ -512,20 +498,18 @@ impl App {
                     update,
                     result,
                 });
-                ctx_bg.request_repaint();
             }
             let _ = tx.send(BgMsg::ModsUpdateDone {
                 server_id,
                 success_count,
                 total,
             });
-            ctx_bg.request_repaint();
         });
     }
 
     fn request_update_all(
         &mut self,
-        ctx: &egui::Context,
+        cx: &mut Context<Self>,
         server: &Server,
         jobs: Vec<(ModItem, ModUpdateInfo)>,
     ) {
@@ -533,16 +517,51 @@ impl App {
             return;
         }
         if self.processes.is_active(&server.id) {
-            self.mods_ui.pending_update_all = Some(jobs);
-            self.stop_server(&server.id);
-            ctx.request_repaint_after(Duration::from_millis(200));
+            self.pending_mod_update = Some(PendingModUpdate {
+                server_id: server.id.clone(),
+                jobs,
+                single_key: None,
+            });
+            cx.notify();
         } else {
-            self.spawn_mods_update(ctx, server, jobs);
+            self.spawn_mods_update(cx, server, jobs);
         }
     }
 
+    pub(crate) fn confirm_mods_update(&mut self, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_mod_update.take() else {
+            return;
+        };
+        let Some(server) = self
+            .servers
+            .iter()
+            .find(|s| s.id == pending.server_id)
+            .cloned()
+        else {
+            return;
+        };
+        if pending.single_key.is_some() {
+            self.mods_ui.updating_key = pending.single_key.clone();
+            if let Some((_, upd)) = pending.jobs.first() {
+                self.mods_ui.status_text = format!(
+                    "{} {}",
+                    t(self.lang, "mods_updating"),
+                    upd.download_file_name
+                );
+            }
+        }
+        if self.processes.is_active(&server.id) {
+            self.mods_ui.pending_update_all = Some(pending.jobs);
+            let id = server.id.clone();
+            self.stop_server(&id);
+        } else {
+            self.spawn_mods_update(cx, &server, pending.jobs);
+        }
+        cx.notify();
+    }
+
     /// Starts a queued "update all" once its server has stopped.
-    pub(crate) fn maybe_start_pending_mods_update_all(&mut self, ctx: &egui::Context) {
+    pub(crate) fn maybe_start_pending_mods_update_all(&mut self, cx: &mut Context<Self>) {
         if self.mods_ui.pending_update_all.is_none() {
             return;
         }
@@ -555,18 +574,17 @@ impl App {
             return;
         };
         if self.processes.is_active(&server.id) || self.mods_ui.updating {
-            ctx.request_repaint_after(Duration::from_millis(200));
             return;
         }
         let Some(jobs) = self.mods_ui.pending_update_all.take() else {
             return;
         };
-        self.spawn_mods_update(ctx, &server, jobs);
+        self.spawn_mods_update(cx, &server, jobs);
     }
 
     pub(crate) fn on_mod_update_result(
         &mut self,
-        ctx: &egui::Context,
+        cx: &mut Context<Self>,
         server_id: &str,
         old_file_name: &str,
         old_file_path: &str,
@@ -606,32 +624,35 @@ impl App {
                     update.latest_hash.trim().to_ascii_lowercase(),
                 );
                 if single {
-                    let now = ctx.input(|i| i.time);
+                    let now = self.now();
                     self.mods_ui.updated_until.insert(new_key, now + 3.0);
-                    ctx.request_repaint_after(Duration::from_millis(3100));
                 }
             }
             Err(err) => {
                 if single {
-                    let msg =
-                        t_fmt(self.lang, "modupdate_prefix", &[&err.localized(self.lang)]);
-                    self.push_toast(ctx, ToastKind::Warning, msg);
+                    let msg = t_fmt(self.lang, "modupdate_prefix", &[&err.localized(self.lang)]);
+                    self.push_toast(cx, ToastKind::Warning, msg);
                 }
             }
         }
+        cx.notify();
     }
 
     pub(crate) fn on_mods_update_done(
         &mut self,
-        ctx: &egui::Context,
+        cx: &mut Context<Self>,
         server_id: &str,
         success_count: usize,
-        _total: usize,
+        total: usize,
     ) {
         if self.mods_ui.server_id.as_deref() != Some(server_id) {
             return;
         }
         let was_all = self.mods_ui.updating_key.is_none();
+        if was_all && success_count < total {
+            let msg = t(self.lang, "mods_update_error");
+            self.push_toast(cx, ToastKind::Warning, msg);
+        }
         self.mods_ui.updating = false;
         self.mods_ui.updating_key = None;
         self.mods_ui.progress = None;
@@ -642,703 +663,786 @@ impl App {
             self.mods_ui.updates.clear();
             self.mods_ui.status_text =
                 t_fmt(self.lang, "mods_update_complete", &[&success_count.to_string()]);
-            let now = ctx.input(|i| i.time);
+            let now = self.now();
             self.mods_ui.update_all_ok_until = now + 1.2;
-            ctx.request_repaint_after(Duration::from_millis(1250));
         } else {
             self.mods_ui.status_text.clear();
         }
         self.scan_mods_folder(&server);
         self.save_mods_cache(server_id, false);
-        // Resolve metadata for files that were never cached (renamed or unknown mods).
         let uncached = self.uncached_paths();
         if !uncached.is_empty() {
-            self.spawn_mods_refresh(ctx, &server, uncached, false, true);
+            self.spawn_mods_refresh(cx, &server, uncached, false, true);
         }
+        cx.notify();
     }
 
-    pub(crate) fn pending_mod_delete_modal(&mut self, ctx: &egui::Context) {
+    pub(crate) fn confirm_delete_mod(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = window;
         let Some(pending) = self.pending_mod_delete.clone() else {
             return;
         };
-        let pal = self.palette;
+        self.pending_mod_delete = None;
         let lang = self.lang;
-        let title = if pending.plugin {
-            t(lang, "delete_plugin_title")
-        } else {
-            t(lang, "delete_mod_title")
-        };
-        let template = if pending.plugin {
-            t(lang, "delete_plugin_confirm")
-        } else {
-            t(lang, "delete_mod_confirm")
-        };
-        let message = template
-            .replacen("{}", &pending.name, 1)
-            .replacen("{}", &pending.file_name, 1);
-        let result = components::confirm_dialog(
-            ctx,
-            &pal,
-            title,
-            &message,
-            t(lang, "delete"),
-            t(lang, "cancel"),
-            true,
-        );
-        match result {
-            Some(true) => {
-                self.pending_mod_delete = None;
-                match mods::delete_item(&pending.file_path) {
-                    Ok(()) => {
-                        if let Some(server) = self
-                            .servers
-                            .iter()
-                            .find(|s| s.id == pending.server_id)
-                            .cloned()
-                        {
-                            self.scan_mods_folder(&server);
-                            self.mods_ui
-                                .updates
-                                .remove(&clean_key(&pending.file_name));
-                            self.save_mods_cache(&pending.server_id, false);
-                        }
-                    }
-                    Err(e) => {
-                        crate::log::warn(
-                            "mods",
-                            format!("failed to delete {}: {e}", pending.file_path),
-                        );
-                        let key = if pending.plugin {
-                            "plugin_delete_error"
-                        } else {
-                            "mod_delete_error"
-                        };
-                        let msg = format!("{}: {e}", t(lang, key));
-                        self.push_toast(ctx, ToastKind::Error, msg);
-                    }
+        match mods::delete_item(&pending.file_path) {
+            Ok(()) => {
+                if let Some(server) = self
+                    .servers
+                    .iter()
+                    .find(|s| s.id == pending.server_id)
+                    .cloned()
+                {
+                    self.scan_mods_folder(&server);
+                    self.mods_ui
+                        .updates
+                        .remove(&clean_key(&pending.file_name));
+                    self.save_mods_cache(&pending.server_id, false);
                 }
             }
-            Some(false) => self.pending_mod_delete = None,
-            None => {}
+            Err(e) => {
+                crate::log::warn(
+                    "mods",
+                    format!("failed to delete {}: {e}", pending.file_path),
+                );
+                let key = if pending.plugin {
+                    "plugin_delete_error"
+                } else {
+                    "mod_delete_error"
+                };
+                let msg = format!("{}: {e}", t(lang, key));
+                self.push_toast(cx, ToastKind::Error, msg);
+            }
         }
+        cx.notify();
     }
 
-    pub(super) fn mods_tab(&mut self, ui: &mut Ui, server: &Server) {
+    fn mods_toggle_item(&mut self, cx: &mut Context<Self>, file_path: &str) {
+        if self.mods_ui.updating {
+            return;
+        }
+        let Some(item) = self
+            .mods_ui
+            .items
+            .iter()
+            .find(|i| i.file_path == file_path)
+            .cloned()
+        else {
+            return;
+        };
+        let is_plugin = self
+            .servers
+            .iter()
+            .find(|s| Some(&s.id) == self.mods_ui.server_id.as_ref())
+            .map(|s| s.loader_type() == ModLoaderType::Paper)
+            .unwrap_or(false);
+        match mods::toggle_item(&item) {
+            Ok(()) => {
+                if let Some(server) = self
+                    .servers
+                    .iter()
+                    .find(|s| s.id == item_server_id(&self.mods_ui))
+                    .cloned()
+                {
+                    self.scan_mods_folder(&server);
+                    self.save_mods_cache(&server.id, false);
+                }
+            }
+            Err(e) => {
+                crate::log::warn(
+                    "mods",
+                    format!("failed to toggle {}: {e}", item.file_path),
+                );
+                let key = if is_plugin {
+                    "plugin_toggle_error"
+                } else {
+                    "mod_toggle_error"
+                };
+                let msg = format!("{}: {e}", t(self.lang, key));
+                self.push_toast(cx, ToastKind::Error, msg);
+            }
+        }
+        cx.notify();
+    }
+
+    fn mods_update_single(&mut self, cx: &mut Context<Self>, server_id: &str, file_path: &str) {
+        if self.mods_ui.updating
+            || self.mods_ui.checking
+            || self.mods_ui.pending_update_all.is_some()
+        {
+            return;
+        }
+        let Some(server) = self.servers.iter().find(|s| s.id == server_id).cloned() else {
+            return;
+        };
+        let Some(item) = self
+            .mods_ui
+            .items
+            .iter()
+            .find(|i| i.file_path == file_path)
+            .cloned()
+        else {
+            return;
+        };
+        let key = clean_key(&item.file_name);
+        let Some(upd) = self.mods_ui.updates.get(&key).cloned() else {
+            return;
+        };
+        let name = upd.download_file_name.clone();
+        let jobs = vec![(item, upd)];
+        if self.processes.is_active(&server.id) {
+            self.pending_mod_update = Some(PendingModUpdate {
+                server_id: server.id.clone(),
+                jobs,
+                single_key: Some(key),
+            });
+            cx.notify();
+            return;
+        }
+        self.mods_ui.updating_key = Some(key);
+        self.mods_ui.status_text = format!("{} {}", t(self.lang, "mods_updating"), name);
+        self.spawn_mods_update(cx, &server, jobs);
+        cx.notify();
+    }
+
+    pub(crate) fn mods_tab(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+        server: &Server,
+    ) -> AnyElement {
         let pal = self.palette;
         let lang = self.lang;
-        let ctx = ui.ctx().clone();
         let is_plugin = server.loader_type() == ModLoaderType::Paper;
         let supports_updates = mods::supports_mod_updates(server.loader_type());
 
-        self.mods_tab_open(&ctx, server);
+        self.mods_tab_open(cx, server);
+        let dir = Path::new(&server.path).join(Self::mods_folder_name(server.loader_type()));
+        let mtime = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
+        if self.mods_ui.server_id.as_deref() == Some(server.id.as_str())
+            && mtime != self.mods_ui.dir_mtime
+        {
+            self.scan_mods_folder(server);
+            self.save_mods_cache(&server.id, false);
+        }
 
-        let now = ctx.input(|i| i.time);
+        let now = self.now();
         let folder = self.mods_ui.folder.clone();
         let folder_dir = Path::new(&server.path).join(&folder);
         let items = self.mods_ui.items.clone();
         let updates = self.mods_ui.updates.clone();
         let meta = self.mods_ui.meta.clone();
         let list_icon = if is_plugin { Icon::Plug } else { Icon::Cube };
+        let weak = cx.entity().downgrade();
 
         // ---------- Header ----------
-        ui.add_space(tokens::PAGE_PADDING_TOP);
-        let mut toggle_all_clicked = false;
-        let mut open_folder_clicked = false;
-        let mut check_clicked = false;
-        let mut update_all_clicked = false;
-        components::align_items::row(ui, tokens::SPACE_2, |ui| {
-            ui.add_space(tokens::PAGE_PADDING_X);
-            let list_icon = if is_plugin { Icon::Plug } else { Icon::Cube };
-            let (ir, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-            icons::draw(ui.painter(), ir, list_icon, pal.text_secondary, 1.8);
-            let list_key = if is_plugin { "plugins_list" } else { "mods_list" };
-            ui.label(
-                RichText::new(t(lang, list_key))
-                    .font(tokens::heading())
-                    .color(pal.text),
+        let mut left = div()
+            .flex()
+            .items_center()
+            .gap(px(tokens::SPACE_2))
+            .child(
+                crate::icons::icon(list_icon, 20.0, pal.text_secondary, 1.8).into_any_element(),
+            )
+            .child(
+                div()
+                    .text_size(px(tokens::HEADING_SIZE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal.text)
+                    .child(t(lang, if is_plugin { "plugins_list" } else { "mods_list" })),
             );
-            if !items.is_empty() {
-                components::badge(ui, &pal, &items.len().to_string(), BadgeTone::Neutral)
-                    .on_hover_text(t(lang, "mods_count_tooltip"));
-            }
-            if !is_plugin && !updates.is_empty() {
-                components::badge(ui, &pal, &updates.len().to_string(), BadgeTone::Warning)
-                    .on_hover_text(t(lang, "mods_updates_count_tooltip"));
-            }
+        if !items.is_empty() {
+            left = left.child(
+                badge(items.len().to_string(), BadgeTone::Neutral, &pal)
+                    .id("mods_count_badge")
+                    .tooltip(tooltip(t(lang, "mods_count_tooltip"), &pal)),
+            );
+        }
+        if !is_plugin && !updates.is_empty() {
+            left = left.child(
+                badge(updates.len().to_string(), BadgeTone::Warning, &pal)
+                    .id("mods_updates_badge")
+                    .tooltip(tooltip(t(lang, "mods_updates_count_tooltip"), &pal)),
+            );
+        }
 
-            // Items are added right to left: folder, toggle-all, update-all, check.
-            components::align_items::trailing(ui, tokens::ACTION_GAP, |ui| {
-                ui.add_space(tokens::PAGE_PADDING_X);
-                let folder_tip = t(
-                    lang,
-                    if is_plugin {
-                        "plugins_open_folder"
-                    } else {
-                        "mods_open_folder"
-                    },
-                );
-                if painted_icon_button(ui, &pal, Icon::Folder, None, true)
-                    .on_hover_text(folder_tip)
-                    .clicked()
-                {
-                    open_folder_clicked = true;
-                }
+        let mut actions = div()
+            .ml_auto()
+            .flex()
+            .items_center()
+            .gap(px(tokens::ACTION_GAP));
 
-                if is_plugin {
-                    let any_enabled = items.iter().any(|i| i.enabled);
-                    let label = if any_enabled {
-                        t(lang, "plugins_toggle_all_disable")
-                    } else {
-                        t(lang, "plugins_toggle_all_enable")
-                    };
-                    ui.add_enabled_ui(!items.is_empty(), |ui| {
-                        if components::button(ui, &pal, label, None, ButtonVariant::Secondary)
-                            .on_hover_text(t(lang, "plugins_toggle_all"))
-                            .clicked()
-                        {
-                            toggle_all_clicked = true;
+        // Folder button.
+        {
+            let weak_open = weak.clone();
+            let server_id = server.id.clone();
+            let folder_dir = folder_dir.clone();
+            actions = actions.child(
+                button(
+                    "mods_open_folder",
+                    "",
+                    Some(Icon::Folder),
+                    ButtonVariant::Icon,
+                    ButtonSize::Md,
+                    &pal,
+                    true,
+                )
+                .tooltip(tooltip(
+                    t(
+                        lang,
+                        if is_plugin {
+                            "plugins_open_folder"
+                        } else {
+                            "mods_open_folder"
+                        },
+                    ),
+                    &pal,
+                ))
+                .on_click(move |_, _, cx| {
+                    let folder_dir = folder_dir.clone();
+                    let _ = weak_open.update(cx, |app, cx| {
+                        let is_plugin = app
+                            .servers
+                            .iter()
+                            .find(|s| s.id == server_id)
+                            .map(|s| s.loader_type() == ModLoaderType::Paper)
+                            .unwrap_or(false);
+                        if folder_dir.is_dir() {
+                            if crate::server_ops::open_folder(&folder_dir.to_string_lossy()).is_err()
+                            {
+                                let msg = t(app.lang, "err_open_folder");
+                                app.push_toast(cx, ToastKind::Error, msg);
+                            }
+                        } else {
+                            let key = if is_plugin {
+                                "plugins_folder_not_found"
+                            } else {
+                                "mods_folder_not_found"
+                            };
+                            let msg = t(app.lang, key);
+                            app.push_toast(cx, ToastKind::Info, msg);
                         }
                     });
+                }),
+            );
+        }
+
+        // Toggle all.
+        if is_plugin {
+            let any_enabled = items.iter().any(|i| i.enabled);
+            let label = t(
+                lang,
+                if any_enabled {
+                    "plugins_toggle_all_disable"
                 } else {
-                    let toggle_tip = t(
-                        lang,
-                        if items.iter().any(|i| i.enabled) {
-                            "mods_toggle_all_disable"
-                        } else {
-                            "mods_toggle_all_enable"
-                        },
+                    "plugins_toggle_all_enable"
+                },
+            );
+            let weak_toggle_all = weak.clone();
+            let server_id = server.id.clone();
+            actions = actions.child(
+                button(
+                    "mods_toggle_all",
+                    label,
+                    None,
+                    ButtonVariant::Secondary,
+                    ButtonSize::Md,
+                    &pal,
+                    !items.is_empty(),
+                )
+                .tooltip(tooltip(t(lang, "plugins_toggle_all"), &pal))
+                .on_click(move |_, _, cx| {
+                    let server_id = server_id.clone();
+                    let _ = weak_toggle_all.update(cx, |app, cx| {
+                        let items = app.mods_ui.items.clone();
+                        if items.is_empty() {
+                            return;
+                        }
+                        mods::toggle_all(&items);
+                        if let Some(server) = app.servers.iter().find(|s| s.id == server_id).cloned()
+                        {
+                            app.scan_mods_folder(&server);
+                            app.save_mods_cache(&server.id, false);
+                        }
+                        cx.notify();
+                    });
+                }),
+            );
+        } else {
+            let weak_toggle_all = weak.clone();
+            let server_id = server.id.clone();
+            let toggle_tip = t(
+                lang,
+                if items.iter().any(|i| i.enabled) {
+                    "mods_toggle_all_disable"
+                } else {
+                    "mods_toggle_all_enable"
+                },
+            );
+            actions = actions.child(
+                button(
+                    "mods_toggle_all",
+                    "",
+                    Some(Icon::ToggleAll),
+                    ButtonVariant::Icon,
+                    ButtonSize::Md,
+                    &pal,
+                    !items.is_empty(),
+                )
+                .tooltip(tooltip(toggle_tip, &pal))
+                .on_click(move |_, _, cx| {
+                    let server_id = server_id.clone();
+                    let _ = weak_toggle_all.update(cx, |app, cx| {
+                        let items = app.mods_ui.items.clone();
+                        if items.is_empty() {
+                            return;
+                        }
+                        mods::toggle_all(&items);
+                        if let Some(server) = app.servers.iter().find(|s| s.id == server_id).cloned()
+                        {
+                            app.scan_mods_folder(&server);
+                            app.save_mods_cache(&server.id, false);
+                        }
+                        cx.notify();
+                    });
+                }),
+            );
+
+            if supports_updates {
+                let updating_all = self.mods_ui.updating && self.mods_ui.updating_key.is_none();
+                let show_all_ok = !updating_all && self.mods_ui.update_all_ok_until > now;
+                if updating_all {
+                    actions = actions.child(spinner("mods_check", 18.0, &pal));
+                } else if show_all_ok {
+                    actions = actions.child(
+                        div()
+                            .size(px(tokens::ICON_BUTTON_SIZE))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                crate::icons::icon(Icon::Check, tokens::ICON_SIZE, pal.success, 2.0)
+                                    .into_any_element(),
+                            ),
                     );
-                    if painted_icon_button(ui, &pal, Icon::ToggleAll, None, !items.is_empty())
-                        .on_hover_text(toggle_tip)
-                        .clicked()
-                    {
-                        toggle_all_clicked = true;
-                    }
-
-                    if supports_updates {
-                        let updating_all =
-                            self.mods_ui.updating && self.mods_ui.updating_key.is_none();
-                        let show_all_ok = !updating_all && self.mods_ui.update_all_ok_until > now;
-                        if updating_all {
-                            let (r, _) = ui.allocate_exact_size(
-                                Vec2::splat(tokens::ICON_BUTTON_SIZE),
-                                Sense::hover(),
-                            );
-                            spinner_in(ui, &pal, r, 18.0);
-                        } else if show_all_ok {
-                            let (r, _) = ui.allocate_exact_size(
-                                Vec2::splat(tokens::ICON_BUTTON_SIZE),
-                                Sense::hover(),
-                            );
-                            icons::draw(
-                                ui.painter(),
-                                Rect::from_center_size(
-                                    r.center(),
-                                    Vec2::splat(tokens::ICON_SIZE),
-                                ),
-                                Icon::Check,
-                                pal.success,
-                                2.0,
-                            );
-                        } else if !updates.is_empty() {
-                            let enabled = !self.mods_ui.checking
-                                && !self.mods_ui.updating
-                                && self.mods_ui.pending_update_all.is_none();
-                            if painted_icon_button(ui, &pal, Icon::ArrowUp, None, enabled)
-                                .on_hover_text(t(lang, "mods_update_all_tooltip"))
-                                .clicked()
-                            {
-                                update_all_clicked = true;
-                            }
-                        }
-
-                        if self.mods_ui.checking {
-                            let (r, _) = ui.allocate_exact_size(
-                                Vec2::splat(tokens::ICON_BUTTON_SIZE),
-                                Sense::hover(),
-                            );
-                            spinner_in(ui, &pal, r, 18.0);
-                        } else if self.mods_ui.check_ok_until > now {
-                            let (r, _) = ui.allocate_exact_size(
-                                Vec2::splat(tokens::ICON_BUTTON_SIZE),
-                                Sense::hover(),
-                            );
-                            icons::draw(
-                                ui.painter(),
-                                Rect::from_center_size(
-                                    r.center(),
-                                    Vec2::splat(tokens::ICON_SIZE),
-                                ),
-                                Icon::Check,
-                                pal.success,
-                                2.0,
-                            );
-                        } else {
-                            let enabled = !self.mods_ui.updating
-                                && self.mods_ui.pending_update_all.is_none();
-                            if painted_icon_button(ui, &pal, Icon::Refresh, None, enabled)
-                                .on_hover_text(t(lang, "mods_check_updates_tooltip"))
-                                .clicked()
-                            {
-                                check_clicked = true;
-                            }
-                        }
-                    }
+                } else if !updates.is_empty() {
+                    let enabled = !self.mods_ui.checking
+                        && !self.mods_ui.updating
+                        && self.mods_ui.pending_update_all.is_none();
+                    let weak_upd_all = weak.clone();
+                    let server_id = server.id.clone();
+                    actions = actions.child(
+                        button(
+                            "mods_update_all",
+                            "",
+                            Some(Icon::ArrowUp),
+                            ButtonVariant::Icon,
+                            ButtonSize::Md,
+                            &pal,
+                            enabled,
+                        )
+                        .tooltip(tooltip(t(lang, "mods_update_all_tooltip"), &pal))
+                        .on_click(move |_, _, cx| {
+                            let server_id = server_id.clone();
+                            let _ = weak_upd_all.update(cx, |app, cx| {
+                                let Some(server) =
+                                    app.servers.iter().find(|s| s.id == server_id).cloned()
+                                else {
+                                    return;
+                                };
+                                let items = app.mods_ui.items.clone();
+                                let updates = app.mods_ui.updates.clone();
+                                let jobs: Vec<(ModItem, ModUpdateInfo)> = items
+                                    .iter()
+                                    .filter_map(|item| {
+                                        let key = clean_key(&item.file_name);
+                                        updates.get(&key).map(|u| (item.clone(), u.clone()))
+                                    })
+                                    .collect();
+                                app.request_update_all(cx, &server, jobs);
+                                cx.notify();
+                            });
+                        }),
+                    );
                 }
-            });
-        });
-        ui.add_space(tokens::SPACE_3);
 
-        if open_folder_clicked {
-            if folder_dir.is_dir() {
-                if crate::server_ops::open_folder(&folder_dir.to_string_lossy()).is_err() {
-                    self.push_toast(&ctx, ToastKind::Error, t(lang, "err_open_folder"));
-                }
-            } else {
-                let key = if is_plugin {
-                    "plugins_folder_not_found"
+                if self.mods_ui.checking {
+                    actions = actions.child(spinner("mods_check", 18.0, &pal));
+                } else if self.mods_ui.check_ok_until > now {
+                    actions = actions.child(
+                        div()
+                            .size(px(tokens::ICON_BUTTON_SIZE))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                crate::icons::icon(Icon::Check, tokens::ICON_SIZE, pal.success, 2.0)
+                                    .into_any_element(),
+                            ),
+                    );
                 } else {
-                    "mods_folder_not_found"
-                };
-                self.push_toast(&ctx, ToastKind::Info, t(lang, key));
+                    let enabled =
+                        !self.mods_ui.updating && self.mods_ui.pending_update_all.is_none();
+                    let weak_check = weak.clone();
+                    let server_id = server.id.clone();
+                    actions = actions.child(
+                        button(
+                            "mods_check_updates",
+                            "",
+                            Some(Icon::Refresh),
+                            ButtonVariant::Icon,
+                            ButtonSize::Md,
+                            &pal,
+                            enabled,
+                        )
+                        .tooltip(tooltip(t(lang, "mods_check_updates_tooltip"), &pal))
+                        .on_click(move |_, _, cx| {
+                            let server_id = server_id.clone();
+                            let _ = weak_check.update(cx, |app, cx| {
+                                let Some(server) =
+                                    app.servers.iter().find(|s| s.id == server_id).cloned()
+                                else {
+                                    return;
+                                };
+                                let supports = mods::supports_mod_updates(server.loader_type());
+                                if app.processes.is_active(&server.id) {
+                                    let msg = t(app.lang, "mods_server_must_be_stopped");
+                                    app.push_toast(cx, ToastKind::Info, msg);
+                                } else if !supports {
+                                    let msg = t(app.lang, "mods_update_not_supported");
+                                    app.push_toast(cx, ToastKind::Info, msg);
+                                } else if !app.mods_ui.checking && !app.mods_ui.updating {
+                                    app.spawn_mods_refresh(cx, &server, Vec::new(), true, false);
+                                }
+                                cx.notify();
+                            });
+                        }),
+                    );
+                }
             }
         }
-        if toggle_all_clicked && !items.is_empty() {
-            mods::toggle_all(&items);
-            if let Some(server) = self.servers.iter().find(|s| s.id == server.id).cloned() {
-                self.scan_mods_folder(&server);
-                self.save_mods_cache(&server.id, false);
-            }
-        }
-        if check_clicked {
-            if self.processes.is_active(&server.id) {
-                self.push_toast(
-                    &ctx,
-                    ToastKind::Info,
-                    t(lang, "mods_server_must_be_stopped"),
-                );
-            } else if !supports_updates {
-                self.push_toast(&ctx, ToastKind::Info, t(lang, "mods_update_not_supported"));
-            } else if !self.mods_ui.checking && !self.mods_ui.updating {
-                self.spawn_mods_refresh(&ctx, server, Vec::new(), true, false);
-            }
-        }
-        if update_all_clicked {
-            let jobs: Vec<(ModItem, ModUpdateInfo)> = items
-                .iter()
-                .filter_map(|item| {
-                    let key = clean_key(&item.file_name);
-                    updates.get(&key).map(|u| (item.clone(), u.clone()))
-                })
-                .collect();
-            self.request_update_all(&ctx, server, jobs);
-        }
+
+        let header = div()
+            .w_full()
+            .px(px(tokens::PAGE_PADDING_X))
+            .pt(px(tokens::SPACE_1))
+            .flex()
+            .items_center()
+            .gap(px(tokens::SPACE_2))
+            .child(left)
+            .child(actions);
 
         // ---------- Progress / status line ----------
         let checking = self.mods_ui.checking;
         let updating = self.mods_ui.updating;
         let status_text = self.mods_ui.status_text.clone();
         let progress = self.mods_ui.progress.clone();
+        let mut status_line: Option<AnyElement> = None;
         if checking || updating {
-            ui.horizontal(|ui| {
-                ui.add_space(tokens::PAGE_PADDING_X);
-                components::spinner(ui, &pal, 14.0);
-                ui.add_space(2.0);
-                let text = if checking {
-                    t(lang, "mods_checking_updates").to_string()
-                } else if self.mods_ui.updating_key.is_none() {
-                    match progress {
-                        Some((cur, total, name)) => t_fmt(
-                            lang,
-                            "mods_updating_progress",
-                            &[&cur.to_string(), &total.to_string(), &name],
-                        ),
-                        None => t(lang, "mods_updating").to_string(),
-                    }
-                } else if status_text.is_empty() {
-                    t(lang, "mods_updating").to_string()
-                } else {
-                    status_text.clone()
-                };
-                ui.label(
-                    RichText::new(text)
-                        .font(tokens::caption())
-                        .color(pal.text_secondary),
-                );
-            });
-            ui.add_space(4.0);
+            let text = if checking {
+                t(lang, "mods_checking_updates").to_string()
+            } else if self.mods_ui.updating_key.is_none() {
+                match progress {
+                    Some((cur, total, name)) => t_fmt(
+                        lang,
+                        "mods_updating_progress",
+                        &[&cur.to_string(), &total.to_string(), &name],
+                    ),
+                    None => t(lang, "mods_updating").to_string(),
+                }
+            } else if status_text.is_empty() {
+                t(lang, "mods_updating").to_string()
+            } else {
+                status_text.clone()
+            };
+            status_line = Some(
+                div()
+                    .w_full()
+                    .px(px(tokens::PAGE_PADDING_X))
+                    .pt(px(4.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(spinner("mods_status", 14.0, &pal))
+                    .child(
+                        div()
+                            .text_size(px(tokens::CAPTION_SIZE))
+                            .text_color(pal.text_secondary)
+                            .child(text),
+                    )
+                    .into_any_element(),
+            );
         } else if !status_text.is_empty() {
-            ui.horizontal(|ui| {
-                ui.add_space(tokens::PAGE_PADDING_X);
-                ui.label(
-                    RichText::new(&status_text)
-                        .font(tokens::caption())
-                        .color(pal.text_secondary),
-                );
-            });
-            ui.add_space(4.0);
+            status_line = Some(
+                div()
+                    .w_full()
+                    .px(px(tokens::PAGE_PADDING_X))
+                    .pt(px(4.0))
+                    .child(
+                        div()
+                            .text_size(px(tokens::CAPTION_SIZE))
+                            .text_color(pal.text_secondary)
+                            .child(status_text.clone()),
+                    )
+                    .into_any_element(),
+            );
         }
 
-        // Keep repainting while a timed icon/label is visible or a run is queued.
-        if self.mods_ui.pending_update_all.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(200));
-        }
-        let mut deadline: Option<f64> = None;
-        for until in [self.mods_ui.check_ok_until, self.mods_ui.update_all_ok_until]
-            .into_iter()
-            .chain(self.mods_ui.updated_until.values().copied())
-        {
-            if until > now && deadline.map(|d| until < d).unwrap_or(true) {
-                deadline = Some(until);
-            }
-        }
-        if let Some(until) = deadline {
-            ctx.request_repaint_after(Duration::from_secs_f64((until - now).max(0.01)));
-        }
-
-        // ---------- Empty states ----------
-        if !self.mods_ui.folder_exists {
+        // ---------- Empty states / list ----------
+        let body: AnyElement = if !self.mods_ui.folder_exists {
             let key = if is_plugin {
                 "plugins_folder_not_found"
             } else {
                 "mods_folder_not_found"
             };
-            components::empty_state(ui, &pal, Icon::Folder, t(lang, key), "");
-            return;
-        }
-        if items.is_empty() {
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(empty_state(&pal, Icon::Folder, t(lang, key), ""))
+                .into_any_element()
+        } else if items.is_empty() {
             let key = if is_plugin {
                 "plugins_no_items"
             } else {
                 "mods_no_items"
             };
-            components::empty_state(ui, &pal, list_icon, t(lang, key), "");
-            return;
-        }
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(empty_state(&pal, list_icon, t(lang, key), ""))
+                .into_any_element()
+        } else {
+            let server_id = server.id.clone();
+            let mut cards: Vec<AnyElement> = Vec::with_capacity(items.len());
+            for (idx, item) in items.iter().enumerate() {
+                let key = clean_key(&item.file_name);
+                let (meta_title, meta_version) = meta.get(&key).cloned().unwrap_or_default();
+                let title = if meta_title.trim().is_empty() {
+                    item.name.clone()
+                } else {
+                    meta_title
+                };
+                let current_version = if meta_version.trim().is_empty() {
+                    item.version.clone()
+                } else {
+                    meta_version
+                };
+                let update = updates.get(&key).cloned();
+                let dim = if item.enabled { 1.0 } else { 0.55 };
+                let success_show = self
+                    .mods_ui
+                    .updated_until
+                    .get(&key)
+                    .map(|until| *until > now)
+                    .unwrap_or(false);
+                let show_update = supports_updates && update.is_some();
+                let success_text = t(lang, "mods_update_complete_single");
 
-        // ---------- List ----------
-        let mut action: Option<(usize, ModsAction)> = None;
-        ScrollArea::vertical()
-            .id_salt(("mods_scroll", server.id.as_str()))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.add_space(2.0);
-                for (idx, item) in items.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.add_space(tokens::PAGE_PADDING_X);
-                        let width = (ui.available_width() - tokens::PAGE_PADDING_X).max(100.0);
-                        let card = components::list_card(ui, &pal, width, 66.0);
-                        let rect = card.rect;
-                        let row_hovered = card.hovered;
-                        let key = clean_key(&item.file_name);
-                        let (meta_title, meta_version) =
-                            meta.get(&key).cloned().unwrap_or_default();
-                        let title = if meta_title.trim().is_empty() {
-                            item.name.clone()
-                        } else {
-                            meta_title
-                        };
-                        let current_version = if meta_version.trim().is_empty() {
-                            item.version.clone()
-                        } else {
-                            meta_version
-                        };
-                        let update = updates.get(&key);
-                        let dim = if item.enabled { 1.0 } else { 0.55 };
+                let mut text_col = div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(tokens::TITLE_DESC_GAP))
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(tokens::SUBHEADING_SIZE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.text)
+                            .opacity(dim)
+                            .child(title),
+                    );
+                if !is_plugin {
+                    let sub = if let Some(upd) = &update {
+                        let from = upd
+                            .current_version
+                            .clone()
+                            .unwrap_or_else(|| current_version.clone());
+                        format!("{from} → {}", upd.latest_version)
+                    } else {
+                        current_version
+                    };
+                    text_col = text_col.child(
+                        div()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(tokens::CAPTION_SIZE))
+                            .text_color(pal.text_tertiary)
+                            .opacity(dim)
+                            .child(sub),
+                    );
+                }
 
-                        let tile = Rect::from_center_size(
-                            Pos2::new(
-                                rect.left() + tokens::LIST_PADDING_X + 18.0,
-                                rect.center().y,
-                            ),
-                            Vec2::splat(36.0),
+                // The toggle stays at the right edge; hover-revealed actions
+                // sit to its left so they never leave a gap beside the toggle.
+                let mut right = div().flex().items_center().gap(px(tokens::SPACE_2));
+                {
+                    let weak_del = weak.clone();
+                    let sid = server_id.clone();
+                    let item = item.clone();
+                    let display_title = meta
+                        .get(&key)
+                        .map(|(t, _)| t.clone())
+                        .filter(|t| !t.trim().is_empty())
+                        .unwrap_or_else(|| item.name.clone());
+                    let trash = button(
+                        eid_n("mod_trash", idx),
+                        "",
+                        Some(Icon::Trash),
+                        ButtonVariant::IconDanger,
+                        ButtonSize::Md,
+                        &pal,
+                        true,
+                    )
+                    .tooltip(tooltip(t(lang, "delete"), &pal))
+                    .on_click(move |_, _, cx| {
+                        let sid = sid.clone();
+                        let display_title = display_title.clone();
+                        let item = item.clone();
+                        let _ = weak_del.update(cx, |app, cx| {
+                            app.pending_mod_delete = Some(PendingModDelete {
+                                server_id: sid,
+                                name: display_title,
+                                file_name: item.file_name.clone(),
+                                file_path: item.file_path.clone(),
+                                plugin: is_plugin,
+                            });
+                            cx.notify();
+                        });
+                    });
+                    right = right.child(
+                        div()
+                            .opacity(0.0)
+                            .group_hover("mod-card", |s| s.opacity(1.0))
+                            .child(trash),
+                    );
+                }
+                if success_show {
+                    right = right.child(
+                        div()
+                            .text_size(px(tokens::CAPTION_SIZE))
+                            .text_color(pal.success)
+                            .child(success_text),
+                    );
+                }
+                if show_update {
+                    let item_updating =
+                        self.mods_ui.updating_key.as_deref() == Some(key.as_str());
+                    let update_tip = update
+                        .as_ref()
+                        .map(|u| format!("{} v{}", t(lang, "mods_update_to"), u.latest_version))
+                        .unwrap_or_default();
+                    if item_updating {
+                        right = right.child(spinner("mods_item", 16.0, &pal));
+                    } else {
+                        let can_update = !self.mods_ui.updating
+                            && !self.mods_ui.checking
+                            && self.mods_ui.pending_update_all.is_none();
+                        let weak_upd = weak.clone();
+                        let sid = server_id.clone();
+                        let fpath = item.file_path.clone();
+                        right = right.child(
+                            button(
+                                eid_n("mod_update", idx),
+                                "",
+                                Some(Icon::ArrowUp),
+                                ButtonVariant::Icon,
+                                ButtonSize::Md,
+                                &pal,
+                                can_update,
+                            )
+                            .tooltip(tooltip(update_tip, &pal))
+                            .on_click(move |_, _, cx| {
+                                let sid = sid.clone();
+                                let fpath = fpath.clone();
+                                let _ = weak_upd.update(cx, |app, cx| {
+                                    app.mods_update_single(cx, &sid, &fpath);
+                                });
+                            }),
                         );
-                        components::paint_tile(
-                            ui.painter(),
-                            tile,
-                            &pal,
-                            TileTone::Neutral,
-                            list_icon,
-                            19.0,
-                        );
-
-                        let success_show = self
-                            .mods_ui
-                            .updated_until
-                            .get(&key)
-                            .map(|until| *until > now)
-                            .unwrap_or(false);
-                        let show_update = supports_updates && update.is_some();
-                        let success_text = t(lang, "mods_update_complete_single");
-                        let success_w = if success_show {
-                            components::align_text::width(
-                                ui.painter(),
-                                success_text,
-                                tokens::caption(),
-                            ) + tokens::SPACE_2
-                        } else {
-                            0.0
-                        };
-                        let update_slot_w = if show_update {
-                            tokens::ICON_BUTTON_SIZE + tokens::SPACE_2
-                        } else {
-                            0.0
-                        };
-                        let reserve = tokens::ICON_BUTTON_SIZE
-                            + 4.0
-                            + crate::components::toggle::TOGGLE_WIDTH
-                            + tokens::SPACE_2
-                            + update_slot_w
-                            + success_w;
-                        let text_x = rect.left()
-                            + tokens::LIST_PADDING_X
-                            + 36.0
-                            + tokens::LIST_TILE_GAP;
-                        let text_right =
-                            (rect.right() - tokens::LIST_PADDING_X - reserve).max(text_x + 40.0);
-
-                        let title_rect = Rect::from_min_max(
-                            Pos2::new(text_x, rect.top() + 13.0),
-                            Pos2::new(text_right, rect.top() + 35.0),
-                        );
-                        components::align_text::paint_truncated_in(
-                            ui.painter(),
-                            title_rect,
-                            &title,
-                            tokens::subheading(),
-                            pal.text.gamma_multiply(dim),
-                            components::TextAnchor::Left,
-                        );
-
-                        if !is_plugin {
-                            let sub_rect = Rect::from_min_max(
-                                Pos2::new(text_x, rect.top() + 35.0),
-                                Pos2::new(text_right, rect.top() + 55.0),
-                            );
-                            if let Some(upd) = update {
-                                let from = upd
-                                    .current_version
-                                    .clone()
-                                    .unwrap_or_else(|| current_version.clone());
-                                let text = format!("{from} → {}", upd.latest_version);
-                                components::align_text::paint_truncated_in(
-                                    ui.painter(),
-                                    sub_rect,
-                                    &text,
-                                    tokens::caption(),
-                                    pal.text_tertiary.gamma_multiply(dim),
-                                    components::TextAnchor::Left,
-                                );
-                            } else {
-                                components::align_text::paint_truncated_in(
-                                    ui.painter(),
-                                    sub_rect,
-                                    &current_version,
-                                    tokens::caption(),
-                                    pal.text_tertiary.gamma_multiply(dim),
-                                    components::TextAnchor::Left,
-                                );
-                            }
-                        }
-
-                        let cy = rect.center().y;
-                        let edge = rect.right() - tokens::LIST_PADDING_X;
-                        let trash_rect = Rect::from_center_size(
-                            Pos2::new(edge - tokens::ICON_BUTTON_SIZE / 2.0, cy),
-                            Vec2::splat(tokens::ICON_BUTTON_SIZE),
-                        );
-                        let toggle_w = crate::components::toggle::TOGGLE_WIDTH;
-                        let toggle_h = crate::components::toggle::TOGGLE_HEIGHT;
-                        let toggle_rect = Rect::from_center_size(
-                            Pos2::new(
-                                trash_rect.left() - tokens::SPACE_2 - toggle_w / 2.0,
-                                cy,
-                            ),
-                            Vec2::new(toggle_w, toggle_h),
-                        );
-                        let mut update_rect = None;
-                        if show_update {
-                            update_rect = Some(Rect::from_center_size(
-                                Pos2::new(
-                                    toggle_rect.left()
-                                        - tokens::SPACE_2
-                                        - tokens::ICON_BUTTON_SIZE / 2.0,
-                                    cy,
-                                ),
-                                Vec2::splat(tokens::ICON_BUTTON_SIZE),
-                            ));
-                        }
-                        if success_show {
-                            let right_x = update_rect
-                                .map(|r| r.left() - tokens::SPACE_2)
-                                .unwrap_or(toggle_rect.left() - tokens::SPACE_2);
-                            components::align_text::paint_right(
-                                ui.painter(),
-                                right_x,
-                                cy,
-                                success_text,
-                                tokens::caption(),
-                                pal.success,
-                            );
-                        }
-
-                        let trash_resp = ui.interact(
-                            trash_rect,
-                            Id::unique(("mod_trash", server.id.as_str(), idx)),
-                            Sense::click(),
-                        );
-                        if trash_resp.hovered() {
-                            ui.painter().rect_filled(
-                                trash_rect,
-                                CornerRadius::same(theme::RADIUS_MD),
-                                pal.hover,
-                            );
-                        }
-                        if row_hovered || trash_resp.hovered() {
-                            icons::draw(
-                                ui.painter(),
-                                Rect::from_center_size(
-                                    trash_rect.center(),
-                                    Vec2::splat(tokens::ICON_SIZE),
-                                ),
-                                Icon::Trash,
-                                if trash_resp.hovered() {
-                                    pal.danger
-                                } else {
-                                    pal.text_tertiary.gamma_multiply(dim)
-                                },
-                                1.7,
-                            );
-                        }
-
-                        let toggled = components::toggle_painted(
-                            ui,
-                            &pal,
-                            toggle_rect,
+                    }
+                }
+                {
+                    let weak_toggle = weak.clone();
+                    let fpath = item.file_path.clone();
+                    let id = row_id("mod_toggle", &server_id, idx);
+                    let toggle_tip = t(
+                        lang,
+                        if item.enabled { "disable" } else { "enable" },
+                    );
+                    right = right.child(
+                        toggle(
+                            id,
                             item.enabled,
-                            Id::unique(("mod_toggle", server.id.as_str(), idx)),
-                        );
-                        if toggled && !self.mods_ui.updating {
-                            action = Some((idx, ModsAction::Toggle));
-                        }
-
-                        if let (Some(r), Some(upd)) = (update_rect, update) {
-                            let item_updating =
-                                self.mods_ui.updating_key.as_deref() == Some(key.as_str());
-                            if item_updating {
-                                spinner_in(ui, &pal, r, 16.0);
-                            } else {
-                                let can_update = !self.mods_ui.updating
-                                    && !self.mods_ui.checking
-                                    && self.mods_ui.pending_update_all.is_none();
-                                let sense = if can_update {
-                                    Sense::click()
-                                } else {
-                                    Sense::hover()
-                                };
-                                let resp = ui.interact(
-                                    r,
-                                    Id::unique(("mod_update", server.id.as_str(), idx)),
-                                    sense,
-                                );
-                                if can_update && resp.hovered() {
-                                    ui.painter().rect_filled(
-                                        r,
-                                        CornerRadius::same(theme::RADIUS_MD),
-                                        pal.warning.gamma_multiply(0.16),
-                                    );
-                                }
-                                icons::draw(
-                                    ui.painter(),
-                                    Rect::from_center_size(
-                                        r.center(),
-                                        Vec2::splat(tokens::ICON_SIZE),
-                                    ),
-                                    Icon::ArrowUp,
-                                    if can_update && resp.hovered() {
-                                        pal.warning
-                                    } else {
-                                        pal.text_secondary
-                                            .gamma_multiply(if can_update { dim } else { 0.42 })
-                                    },
-                                    1.7,
-                                );
-                                let tip = format!(
-                                    "{} v{}",
-                                    t(lang, "mods_update_to"),
-                                    upd.latest_version
-                                );
-                                if can_update && resp.on_hover_text(tip).clicked() {
-                                    action = Some((idx, ModsAction::Update));
-                                }
-                            }
-                        }
-
-                        if trash_resp.clicked() && !self.mods_ui.updating {
-                            action = Some((idx, ModsAction::Delete));
-                        }
-                    });
-                    ui.add_space(8.0);
+                            &pal,
+                            move |_next, _, _, cx| {
+                                let fpath = fpath.clone();
+                                let _ = weak_toggle.update(cx, |app, cx| {
+                                    app.mods_toggle_item(cx, &fpath);
+                                });
+                            },
+                        )
+                        .tooltip(tooltip(toggle_tip, &pal)),
+                    );
                 }
-                ui.add_space(10.0);
-            });
 
-        if let Some((idx, act)) = action {
-            let Some(item) = items.get(idx).cloned() else {
-                return;
-            };
-            match act {
-                ModsAction::Toggle => match mods::toggle_item(&item) {
-                    Ok(()) => {
-                        if let Some(server) =
-                            self.servers.iter().find(|s| s.id == server.id).cloned()
-                        {
-                            self.scan_mods_folder(&server);
-                            self.save_mods_cache(&server.id, false);
-                        }
-                    }
-                    Err(e) => {
-                        crate::log::warn(
-                            "mods",
-                            format!("failed to toggle {}: {e}", item.file_path),
-                        );
-                        let key = if is_plugin {
-                            "plugin_toggle_error"
-                        } else {
-                            "mod_toggle_error"
-                        };
-                        let msg = format!("{}: {e}", t(lang, key));
-                        self.push_toast(&ctx, ToastKind::Error, msg);
-                    }
-                },
-                ModsAction::Delete => {
-                    self.pending_mod_delete = Some(PendingModDelete {
-                        server_id: server.id.clone(),
-                        name: meta
-                            .get(&clean_key(&item.file_name))
-                            .map(|(title, _)| title.clone())
-                            .filter(|t| !t.trim().is_empty())
-                            .unwrap_or_else(|| item.name.clone()),
-                        file_name: item.file_name.clone(),
-                        file_path: item.file_path.clone(),
-                        plugin: is_plugin,
-                    });
-                }
-                ModsAction::Update => {
-                    let key = clean_key(&item.file_name);
-                    if let Some(upd) = updates.get(&key).cloned() {
-                        if !self.mods_ui.updating && !self.mods_ui.checking {
-                            self.mods_ui.updating_key = Some(key);
-                            self.mods_ui.status_text = format!(
-                                "{} {}",
-                                t(lang, "mods_updating"),
-                                upd.download_file_name
-                            );
-                            self.spawn_mods_update(&ctx, server, vec![(item, upd)]);
-                        }
-                    }
-                }
+                cards.push(
+                    div()
+                        .id(eid_n("mod-card", idx))
+                        .group("mod-card")
+                        .w_full()
+                        .h(px(tokens::LIST_ITEM_HEIGHT))
+                        .mb(px(6.0))
+                        .px(px(tokens::LIST_PADDING_X))
+                        .flex()
+                        .items_center()
+                        .gap(px(tokens::LIST_TILE_GAP))
+                        .rounded(px(tokens::RADIUS_LG))
+                        .bg(pal.card)
+                        .border_1()
+                        .border_color(pal.card)
+                        .hover(move |s| s.bg(pal.card_hover).border_color(pal.border))
+                        .child(tile(TileTone::Neutral, list_icon, 32.0, 17.0, &pal))
+                        .child(text_col)
+                        .child(right)
+                        .into_any_element(),
+                );
             }
-        }
+            div()
+                .id(gpui::ElementId::Name(
+                    format!("mods_scroll_{}", server.id).into(),
+                ))
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .overflow_y_scroll()
+                .px(px(tokens::PAGE_PADDING_X))
+                .pt(px(2.0))
+                .pb(px(10.0))
+                .child(div().w_full().flex().flex_col().children(cards))
+                .into_any_element()
+        };
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(header)
+            .children(status_line)
+            .child(div().h(px(tokens::SPACE_3)))
+            .child(body)
+            .into_any_element()
     }
+}
+
+fn item_server_id(ui: &ModsUi) -> String {
+    ui.server_id.clone().unwrap_or_default()
 }

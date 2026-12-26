@@ -15,6 +15,23 @@ pub struct Gateway {
 }
 
 const SSDP_ADDR: &str = "239.255.255.250:1900";
+const MAX_RESPONSE_BYTES: u64 = 256 * 1024;
+
+fn is_lan_ipv4(ip: Ipv4Addr) -> bool {
+    ip.is_private() || ip.is_link_local()
+}
+
+fn read_limited(stream: &mut TcpStream) -> Result<Vec<u8>, String> {
+    let mut response = Vec::new();
+    let mut limited = (&mut *stream).take(MAX_RESPONSE_BYTES + 1);
+    limited
+        .read_to_end(&mut response)
+        .map_err(|e| e.to_string())?;
+    if response.len() as u64 > MAX_RESPONSE_BYTES {
+        return Err("response exceeds size limit".to_string());
+    }
+    Ok(response)
+}
 
 fn tag_value(xml: &str, tag: &str) -> Option<String> {
     let open = format!("<{tag}>");
@@ -42,9 +59,12 @@ pub fn discover(timeout: Duration) -> Option<Gateway> {
     let mut seen: Vec<String> = Vec::new();
     let mut buf = [0u8; 4096];
     while Instant::now() < deadline {
-        let Ok((n, _from)) = socket.recv_from(&mut buf) else {
+        let Ok((n, from)) = socket.recv_from(&mut buf) else {
             continue;
         };
+        if !matches!(from.ip(), IpAddr::V4(v4) if is_lan_ipv4(v4)) {
+            continue;
+        }
         let text = String::from_utf8_lossy(&buf[..n]);
         let mut location = None;
         for line in text.lines() {
@@ -58,6 +78,9 @@ pub fn discover(timeout: Duration) -> Option<Gateway> {
         let Some(location) = location else {
             continue;
         };
+        if seen.len() >= 32 {
+            break;
+        }
         if seen.iter().any(|s| s.eq_ignore_ascii_case(&location)) {
             continue;
         }
@@ -70,16 +93,31 @@ pub fn discover(timeout: Duration) -> Option<Gateway> {
 }
 
 fn parse_http_url(url: &str) -> Option<(String, u16, String)> {
+    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
     let rest = url.strip_prefix("http://")?;
     let (authority, path) = match rest.find('/') {
         Some(idx) => (&rest[..idx], &rest[idx..]),
         None => (rest, "/"),
     };
     let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) => (h.to_string(), p.parse::<u16>().ok()?),
+        Some((h, p)) => (h.to_string(), p.parse::<u16>().ok().filter(|p| *p > 0)?),
         None => (authority.to_string(), 80),
     };
+    let ip = host.parse::<Ipv4Addr>().ok()?;
+    if !is_lan_ipv4(ip) {
+        return None;
+    }
     Some((host, port, path.to_string()))
+}
+
+fn is_valid_service(service: &str) -> bool {
+    (service.starts_with("urn:schemas-upnp-org:service:WANIPConnection:")
+        || service.starts_with("urn:schemas-upnp-org:service:WANPPPConnection:"))
+        && service
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'-' | b'_'))
 }
 
 fn http_get(host: &str, port: u16, path: &str, timeout: Duration) -> Result<String, String> {
@@ -90,13 +128,13 @@ fn http_get(host: &str, port: u16, path: &str, timeout: Duration) -> Result<Stri
     stream.set_read_timeout(Some(timeout)).ok();
     stream.set_write_timeout(Some(timeout)).ok();
     let request = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nUser-Agent: Konserva/1.0 UPnP/1.0\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nUser-Agent: {}\r\n\r\n",
+        crate::api::USER_AGENT
     );
     stream
         .write_all(request.as_bytes())
         .map_err(|e| e.to_string())?;
-    let mut response = Vec::new();
-    stream.read_to_end(&mut response).map_err(|e| e.to_string())?;
+    let response = read_limited(&mut stream)?;
     let text = String::from_utf8_lossy(&response).to_string();
     let Some(split) = text.find("\r\n\r\n") else {
         return Err("malformed HTTP response".to_string());
@@ -121,9 +159,7 @@ fn describe_gateway(location: &str) -> Option<Gateway> {
         let block = &after[..end + "</service>".len()];
         let service_type = tag_value(block, "serviceType").unwrap_or_default();
         let control_url = tag_value(block, "controlURL").unwrap_or_default();
-        if (service_type.contains("WANIPConnection") || service_type.contains("WANPPPConnection"))
-            && !control_url.is_empty()
-        {
+        if is_valid_service(&service_type) && !control_url.is_empty() {
             let full = if control_url.starts_with("http://") {
                 control_url.clone()
             } else if control_url.starts_with('/') {
@@ -149,6 +185,21 @@ fn describe_gateway(location: &str) -> Option<Gateway> {
 }
 
 fn soap_call(gateway: &Gateway, action: &str, args: &[(&str, String)]) -> Result<String, String> {
+    let host_ip = gateway
+        .host
+        .parse::<Ipv4Addr>()
+        .map_err(|e| format!("bad gateway host: {e}"))?;
+    if !is_lan_ipv4(host_ip) {
+        return Err("gateway host is not on the local network".to_string());
+    }
+    if gateway.port == 0 || !is_valid_service(&gateway.service) {
+        return Err("invalid gateway service".to_string());
+    }
+    if !gateway.path.starts_with('/')
+        || gateway.path.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("invalid gateway path".to_string());
+    }
     let mut arg_xml = String::new();
     for (name, value) in args {
         arg_xml.push_str(&format!("<{name}>{}</{name}>", escape_xml(value)));
@@ -181,8 +232,7 @@ fn soap_call(gateway: &Gateway, action: &str, args: &[(&str, String)]) -> Result
     stream
         .write_all(request.as_bytes())
         .map_err(|e| e.to_string())?;
-    let mut response = Vec::new();
-    stream.read_to_end(&mut response).map_err(|e| e.to_string())?;
+    let response = read_limited(&mut stream)?;
     let text = String::from_utf8_lossy(&response).to_string();
     let status_ok = text
         .lines()
@@ -204,16 +254,24 @@ fn soap_call(gateway: &Gateway, action: &str, args: &[(&str, String)]) -> Result
 }
 
 fn escape_xml(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 pub fn external_ip(gateway: &Gateway) -> Result<String, String> {
     let body = soap_call(gateway, "GetExternalIPAddress", &[])?;
     tag_value(&body, "NewExternalIPAddress")
-        .filter(|ip| !ip.is_empty())
+        .filter(|ip| ip.parse::<IpAddr>().is_ok())
         .ok_or_else(|| "router did not return an external IP".to_string())
 }
 
@@ -227,9 +285,9 @@ pub fn local_ip(gateway: &Gateway) -> Option<IpAddr> {
 
 pub fn add_mapping(gateway: &Gateway, port: u16, description: &str) -> Result<(), String> {
     let client = local_ip(gateway)
-        .filter(|ip| matches!(ip, IpAddr::V4(_)))
+        .filter(|ip| matches!(ip, IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_unspecified()))
         .map(|ip| ip.to_string())
-        .unwrap_or_else(|| Ipv4Addr::LOCALHOST.to_string());
+        .ok_or_else(|| "cannot determine local IPv4 address".to_string())?;
     let port_text = port.to_string();
     let args = vec![
         ("NewRemoteHost", String::new()),
@@ -287,6 +345,16 @@ mod tests {
     #[test]
     fn escapes_xml_values() {
         assert_eq!(escape_xml("a&b<c>\"d\""), "a&amp;b&lt;c&gt;&quot;d&quot;");
+    }
+
+    #[test]
+    fn rejects_non_lan_and_injected_urls() {
+        assert!(parse_http_url("http://8.8.8.8/desc.xml").is_none());
+        assert!(parse_http_url("http://127.0.0.1/desc.xml").is_none());
+        assert!(parse_http_url("http://router.local/desc.xml").is_none());
+        assert!(parse_http_url("http://192.168.1.1/desc.xml\r\nX: y").is_none());
+        assert!(is_valid_service("urn:schemas-upnp-org:service:WANIPConnection:1"));
+        assert!(!is_valid_service("urn:schemas-upnp-org:service:WANIPConnection:1\r\nX: y"));
     }
 
 }

@@ -7,8 +7,10 @@ fn main() {
         res.set("FileDescription", "Konserva - Minecraft Server Manager");
         res.set("CompanyName", "vanja-san");
         res.set("LegalCopyright", "Copyright (c) 2026 vanja-san");
-        res.set("FileVersion", "1.1.0.0");
-        res.set("ProductVersion", "1.1.0");
+        let version = env!("CARGO_PKG_VERSION");
+        let file_version = format!("{version}.0");
+        res.set("FileVersion", file_version.as_str());
+        res.set("ProductVersion", version);
         let _ = res.compile();
 
         // rustc passes /DEBUG on MSVC even for stripped builds, which leaves a

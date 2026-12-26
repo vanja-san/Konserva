@@ -184,22 +184,22 @@ pub async fn check_for_updates(
     game_version: &str,
     channel: UpdateChannel,
     precomputed_hashes: &HashMap<String, String>,
-) -> HashMap<String, ModUpdateInfo> {
+) -> Result<HashMap<String, ModUpdateInfo>, String> {
     let mut result = HashMap::new();
     let loaders = mod_loaders(loader);
     if loaders.is_empty() {
         log::info("mods", "mod loader does not support mod updates; check skipped");
-        return result;
+        return Ok(result);
     }
     if game_version.trim().is_empty() {
         log::warn("mods", "Minecraft version is empty; mod update check skipped");
-        return result;
+        return Ok(result);
     }
 
     let types = version_types(channel);
     let hash_to_path = compute_hashes(jar_paths, precomputed_hashes);
     if hash_to_path.is_empty() {
-        return result;
+        return Ok(result);
     }
 
     let all_hashes: Vec<String> = hash_to_path.keys().cloned().collect();
@@ -207,11 +207,12 @@ pub async fn check_for_updates(
     let mut latest_versions: HashMap<String, modrinth::ModrinthVersion> = HashMap::new();
 
     for chunk in all_hashes.chunks(HASH_BATCH_SIZE) {
-        let current = modrinth::get_current_versions(client, chunk).await;
+        let current = modrinth::get_current_versions(client, chunk).await?;
         for (hash, version) in current {
             current_versions.insert(hash.to_ascii_lowercase(), version);
         }
-        let latest = modrinth::get_latest_versions(client, chunk, loaders, game_version, &types).await;
+        let latest =
+            modrinth::get_latest_versions(client, chunk, loaders, game_version, &types).await?;
         for (hash, version) in latest {
             latest_versions.insert(hash.to_ascii_lowercase(), version);
         }
@@ -231,10 +232,10 @@ pub async fn check_for_updates(
             continue;
         }
         // Downgrade protection: the latest compatible version is not newer than the local one.
-        if let Some(local) = current_versions.get(hash) {
-            if latest.published_utc() <= local.published_utc() {
-                continue;
-            }
+        if let Some(local) = current_versions.get(hash)
+            && latest.published_utc() <= local.published_utc()
+        {
+            continue;
         }
         result.insert(
             path.clone(),
@@ -266,7 +267,7 @@ pub async fn check_for_updates(
     )
     .await;
 
-    result
+    Ok(result)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -381,9 +382,10 @@ pub async fn resolve_metadata(
 
     let mut current_versions: HashMap<String, modrinth::ModrinthVersion> = HashMap::new();
     for chunk in hash_to_path.keys().cloned().collect::<Vec<_>>().chunks(HASH_BATCH_SIZE) {
-        let current = modrinth::get_current_versions(client, chunk).await;
-        for (hash, version) in current {
-            current_versions.insert(hash.to_ascii_lowercase(), version);
+        if let Ok(current) = modrinth::get_current_versions(client, chunk).await {
+            for (hash, version) in current {
+                current_versions.insert(hash.to_ascii_lowercase(), version);
+            }
         }
     }
     if current_versions.is_empty() {
@@ -500,7 +502,10 @@ pub async fn apply_update(
             .await
             .map_err(ApplyError::message)?;
 
-        let actual_hash = sha512_file(&temp)
+        let temp_hash = temp.clone();
+        let actual_hash = tokio::task::spawn_blocking(move || sha512_file(&temp_hash))
+            .await
+            .map_err(|e| ApplyError::message(format!("hash task failed: {e}")))?
             .map_err(|e| ApplyError::message(format!("cannot hash download: {e}")))?;
         if !actual_hash.eq_ignore_ascii_case(update.latest_hash.trim()) {
             log::warn(
@@ -525,12 +530,21 @@ pub async fn apply_update(
             backup_path = Some(backup);
         }
 
-        if target.exists() {
-            std::fs::remove_file(&target)
-                .map_err(|e| ApplyError::message(format!("failed to replace mod: {e}")))?;
+        // MoveFileExW replaces an existing target in one step, so a failed
+        // rename never leaves the folder without a mod file.
+        if let Err(first_err) = std::fs::rename(&temp, &target) {
+            if target.exists() {
+                std::fs::remove_file(&target).map_err(|e| {
+                    ApplyError::message(format!("failed to replace mod: {e}"))
+                })?;
+                std::fs::rename(&temp, &target)
+                    .map_err(|e| ApplyError::message(format!("failed to move new mod: {e}")))?;
+            } else {
+                return Err(ApplyError::message(format!(
+                    "failed to move new mod: {first_err}"
+                )));
+            }
         }
-        std::fs::rename(&temp, &target)
-            .map_err(|e| ApplyError::message(format!("failed to move new mod: {e}")))?;
         if !old_path.eq_ignore_ascii_case(&target.to_string_lossy()) && old.is_file() {
             let _ = std::fs::remove_file(&old);
         }

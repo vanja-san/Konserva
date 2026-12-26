@@ -179,12 +179,12 @@ fn new_java_id(path: &Path) -> String {
 
 /// Picks the Java executable used for running installers.
 pub fn default_java_executable(config: &AppConfig) -> PathBuf {
-    if let Some(id) = &config.default_java_id {
-        if let Some(inst) = config.java_installations.iter().find(|j| &j.id == id) {
-            let p = PathBuf::from(&inst.path);
-            if p.exists() {
-                return p;
-            }
+    if let Some(id) = &config.default_java_id
+        && let Some(inst) = config.java_installations.iter().find(|j| &j.id == id)
+    {
+        let p = PathBuf::from(&inst.path);
+        if p.exists() {
+            return p;
         }
     }
     if !config.default_java_path.trim().is_empty() {
@@ -194,18 +194,28 @@ pub fn default_java_executable(config: &AppConfig) -> PathBuf {
     }
 }
 
-pub fn validate_java_for_server(
-    java: &Path,
-    required_major: u32,
-) -> Result<(String, u32), String> {
-    let (version, major) =
-        detect_java_version(&version_check_executable(java)).ok_or_else(|| "err_java_not_found".to_string())?;
-    if major < required_major {
-        return Err(format!(
-            "Java {required_major}+ is required, but Java {major} ({version}) was found"
-        ));
+/// Picks a Java executable compatible with `required_major` (installer scripts need it).
+pub fn executable_for_major(config: &AppConfig, required_major: u32) -> PathBuf {
+    let default = default_java_executable(config);
+    if detect_java_version(&version_check_executable(&default))
+        .map(|(_, major)| major >= required_major)
+        .unwrap_or(false)
+    {
+        return default;
     }
-    Ok((version, major))
+    let mut candidates: Vec<&JavaInstallation> = config
+        .java_installations
+        .iter()
+        .filter(|j| j.major_version >= required_major)
+        .collect();
+    candidates.sort_by_key(|j| j.major_version);
+    for inst in candidates {
+        let p = PathBuf::from(&inst.path);
+        if p.is_file() {
+            return p;
+        }
+    }
+    default
 }
 
 /// Builds a `JavaInstallation` record from a path, if `java -version` succeeds.
@@ -269,8 +279,10 @@ unsafe fn registry_query_string(
             return None;
         }
         let units: Vec<u16> = buf
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect();
         let len = units.iter().position(|&c| c == 0).unwrap_or(units.len());
         Some(String::from_utf16_lossy(&units[..len]))
@@ -285,10 +297,10 @@ unsafe fn collect_java_homes(
 ) {
     use windows_sys::Win32::System::Registry::{KEY_READ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW};
     unsafe {
-        if let Some(home) = registry_query_string(key, "JavaHome") {
-            if let Some(exe) = java_exe_in_bin(&PathBuf::from(home).join("bin")) {
-                out.push(exe);
-            }
+        if let Some(home) = registry_query_string(key, "JavaHome")
+            && let Some(exe) = java_exe_in_bin(&PathBuf::from(home).join("bin"))
+        {
+            out.push(exe);
         }
         if depth >= 6 {
             return;
@@ -374,12 +386,11 @@ pub fn scan_candidates() -> Vec<PathBuf> {
             }
         }
     }
-    if let Ok(home) = std::env::var("JAVA_HOME") {
-        if !home.trim().is_empty() {
-            if let Some(exe) = java_exe_in_bin(&PathBuf::from(home.trim()).join("bin")) {
-                candidates.push(exe);
-            }
-        }
+    if let Ok(home) = std::env::var("JAVA_HOME")
+        && !home.trim().is_empty()
+        && let Some(exe) = java_exe_in_bin(&PathBuf::from(home.trim()).join("bin"))
+    {
+        candidates.push(exe);
     }
     #[cfg(windows)]
     candidates.extend(registry_java_paths());
@@ -405,84 +416,6 @@ pub fn scan_installed_java() -> Vec<JavaInstallation> {
             .then_with(|| a.name.cmp(&b.name))
     });
     out
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ScanOutcome {
-    pub found: usize,
-    pub added: usize,
-}
-
-/// Merges scan results into the config: drops missing entries, adds new ones,
-/// keeps the default selection consistent.
-pub fn scan_and_merge(config: &mut AppConfig) -> ScanOutcome {
-    let found = scan_installed_java();
-    config
-        .java_installations
-        .retain(|j| Path::new(&j.path).is_file());
-
-    let mut added = 0;
-    for java in &found {
-        if config
-            .java_installations
-            .iter()
-            .any(|j| j.path.eq_ignore_ascii_case(&java.path))
-        {
-            continue;
-        }
-        let mut fresh = java.clone();
-        if let Some(existing) = config
-            .java_installations
-            .iter()
-            .find(|j| j.id == fresh.id)
-        {
-            // Extremely unlikely id collision: regenerate against the new path.
-            let _ = existing;
-            fresh.id = new_java_id(Path::new(&format!("{}{}", fresh.path, added)));
-        }
-        config.java_installations.push(fresh);
-        added += 1;
-    }
-
-    // Ensure DefaultJavaId points at an existing entry.
-    let valid_default = config
-        .default_java_id
-        .as_ref()
-        .map(|id| config.java_installations.iter().any(|j| &j.id == id))
-        .unwrap_or(false);
-    if !valid_default {
-        config.default_java_id = config.java_installations.first().map(|j| j.id.clone());
-    }
-    for java in &mut config.java_installations {
-        java.is_default = Some(&java.id) == config.default_java_id.as_ref();
-    }
-
-    ScanOutcome {
-        found: found.len(),
-        added,
-    }
-}
-
-/// Adds one Java executable chosen by the user.
-pub fn add_java(config: &mut AppConfig, path: &Path) -> Result<JavaInstallation, &'static str> {
-    let Some(java) = inspect_java(path, None) else {
-        return Err("err_java_invalid");
-    };
-    if config
-        .java_installations
-        .iter()
-        .any(|j| j.path.eq_ignore_ascii_case(&java.path))
-    {
-        return Err("err_java_already_added");
-    }
-    let mut java = java;
-    let is_first = config.java_installations.is_empty();
-    if is_first {
-        java.is_default = true;
-        config.default_java_id = Some(java.id.clone());
-    }
-    config.java_installations.push(java.clone());
-    Ok(java)
 }
 
 pub fn remove_java(config: &mut AppConfig, id: &str) -> bool {

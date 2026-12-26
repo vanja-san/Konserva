@@ -1,6 +1,13 @@
-use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
+//! Vector icons rendered from embedded SVG data (24 px grid, rounded strokes
+//! in the Lucide style). The icon element takes its color from `text_color`,
+//! so no image or font assets are bundled.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+use gpui::{Hsla, IntoElement, Styled as _, px, svg};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Icon {
     Play,
     Stop,
@@ -12,27 +19,20 @@ pub enum Icon {
     ChevronDown,
     Plus,
     Search,
-    Sort,
-    Filter,
     Server,
-    Clock,
+    Cpu,
     Memory,
     Check,
     Warning,
     Refresh,
     Save,
     Close,
-    Min,
-    Max,
     WindowMin,
     WindowMax,
     WindowClose,
     Terminal,
     Cube,
     Plug,
-    File,
-    List,
-    Edit,
     Download,
     Info,
     Java,
@@ -40,320 +40,137 @@ pub enum Icon {
     ToggleAll,
 }
 
-fn pt(rect: Rect, x: f32, y: f32) -> Pos2 {
-    Pos2::new(rect.left() + rect.width() * x, rect.top() + rect.height() * y)
+/// Wraps a 24 px stroke icon body into a full SVG document.
+macro_rules! stroke {
+    ($body:literal) => {
+        concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"##,
+            $body,
+            "</svg>"
+        )
+        .as_bytes()
+    };
 }
 
-fn stroke(color: Color32, width: f32) -> Stroke {
-    Stroke::new(width, color)
+/// Wraps a 24 px filled icon body into a full SVG document.
+macro_rules! filled {
+    ($body:literal) => {
+        concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#000" stroke="none">"##,
+            $body,
+            "</svg>"
+        )
+        .as_bytes()
+    };
 }
 
-fn polyline(painter: &Painter, rect: Rect, pts: &[(f32, f32)], color: Color32, width: f32) {
-    let points: Vec<Pos2> = pts.iter().map(|&(x, y)| pt(rect, x, y)).collect();
-    painter.add(egui::Shape::line(points, stroke(color, width)));
+/// Windows caption glyphs drawn on a 10 px grid with a 1 px hairline stroke.
+macro_rules! caption {
+    ($body:literal) => {
+        concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" fill="none" stroke="#000" stroke-width="1">"##,
+            $body,
+            "</svg>"
+        )
+        .as_bytes()
+    };
 }
 
-fn closed(painter: &Painter, rect: Rect, pts: &[(f32, f32)], color: Color32, width: f32) {
-    let mut points: Vec<Pos2> = pts.iter().map(|&(x, y)| pt(rect, x, y)).collect();
-    if let Some(first) = points.first().copied() {
-        points.push(first);
-    }
-    painter.add(egui::Shape::line(points, stroke(color, width)));
-}
-
-fn circle(painter: &Painter, rect: Rect, cx: f32, cy: f32, r: f32, color: Color32, width: f32, fill: bool) {
-    let center = pt(rect, cx, cy);
-    let radius = rect.width().min(rect.height()) * r;
-    if fill {
-        painter.circle_filled(center, radius, color);
-    } else {
-        painter.circle_stroke(center, radius, stroke(color, width));
-    }
-}
-
-fn line(painter: &Painter, rect: Rect, a: (f32, f32), b: (f32, f32), color: Color32, width: f32) {
-    painter.line_segment([pt(rect, a.0, a.1), pt(rect, b.0, b.1)], stroke(color, width));
-}
-
-/// Draws a vector icon inside `rect`; the icon is centered and scaled to fit.
-pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32, width: f32) {
-    let side = rect.width().min(rect.height());
-    let center = rect.center();
-    let r = Rect::from_center_size(center, Vec2::splat(side));
+fn svg_data(icon: Icon) -> &'static [u8] {
     match icon {
-        Icon::Play => {
-            let pts = [(0.32, 0.20), (0.80, 0.50), (0.32, 0.80)];
-            let shape = egui::Shape::convex_polygon(
-                pts.iter().map(|&(x, y)| pt(r, x, y)).collect(),
-                color,
-                Stroke::NONE,
-            );
-            painter.add(shape);
-        }
-        Icon::Stop => {
-            let sq = Rect::from_min_max(pt(r, 0.26, 0.26), pt(r, 0.74, 0.74));
-            painter.rect_filled(sq, 1.5, color);
-        }
-        Icon::Folder => {
-            closed(
-                painter,
-                r,
-                &[
-                    (0.12, 0.28),
-                    (0.42, 0.28),
-                    (0.50, 0.38),
-                    (0.88, 0.38),
-                    (0.88, 0.78),
-                    (0.12, 0.78),
-                ],
-                color,
-                width,
-            );
-        }
-        Icon::Trash => {
-            line(painter, r, (0.18, 0.28), (0.82, 0.28), color, width);
-            line(painter, r, (0.38, 0.18), (0.62, 0.18), color, width);
-            closed(
-                painter,
-                r,
-                &[(0.26, 0.28), (0.30, 0.84), (0.70, 0.84), (0.74, 0.28)],
-                color,
-                width,
-            );
-            line(painter, r, (0.43, 0.42), (0.43, 0.70), color, width);
-            line(painter, r, (0.57, 0.42), (0.57, 0.70), color, width);
-        }
-        Icon::Gear => {
-            circle(painter, r, 0.5, 0.5, 0.20, color, width, false);
-            for i in 0..8 {
-                let a = i as f32 * std::f32::consts::TAU / 8.0;
-                let (s, c) = a.sin_cos();
-                line(
-                    painter,
-                    r,
-                    (0.5 + c * 0.30, 0.5 + s * 0.30),
-                    (0.5 + c * 0.42, 0.5 + s * 0.42),
-                    color,
-                    width * 1.3,
-                );
-            }
-        }
-        Icon::Back => {
-            polyline(painter, r, &[(0.62, 0.20), (0.30, 0.50), (0.62, 0.80)], color, width);
-        }
-        Icon::ChevronRight => {
-            polyline(painter, r, &[(0.38, 0.22), (0.66, 0.50), (0.38, 0.78)], color, width);
-        }
-        Icon::ChevronDown => {
-            polyline(painter, r, &[(0.22, 0.38), (0.50, 0.66), (0.78, 0.38)], color, width);
-        }
-        Icon::Plus => {
-            line(painter, r, (0.5, 0.18), (0.5, 0.82), color, width);
-            line(painter, r, (0.18, 0.5), (0.82, 0.5), color, width);
-        }
-        Icon::Search => {
-            circle(painter, r, 0.44, 0.44, 0.26, color, width, false);
-            line(painter, r, (0.63, 0.63), (0.84, 0.84), color, width);
-        }
-        Icon::Sort => {
-            line(painter, r, (0.18, 0.30), (0.82, 0.30), color, width);
-            line(painter, r, (0.18, 0.52), (0.64, 0.52), color, width);
-            line(painter, r, (0.18, 0.74), (0.46, 0.74), color, width);
-        }
-        Icon::Filter => {
-            closed(
-                painter,
-                r,
-                &[(0.14, 0.22), (0.86, 0.22), (0.58, 0.54), (0.58, 0.80), (0.42, 0.72), (0.42, 0.54)],
-                color,
-                width,
-            );
-        }
-        Icon::Server => {
-            for y in [0.16_f32, 0.56_f32] {
-                let box_rect = Rect::from_min_max(pt(r, 0.14, y), pt(r, 0.86, y + 0.28));
-                painter.rect_stroke(box_rect, 2.0, stroke(color, width), StrokeKind::Inside);
-                circle(painter, r, 0.26, y + 0.14, 0.045, color, width, true);
-                line(painter, r, (0.40, y + 0.14), (0.74, y + 0.14), color, width);
-            }
-        }
-        Icon::Clock => {
-            circle(painter, r, 0.5, 0.5, 0.36, color, width, false);
-            polyline(painter, r, &[(0.5, 0.28), (0.5, 0.5), (0.68, 0.60)], color, width);
-        }
-        Icon::Memory => {
-            let chip = Rect::from_min_max(pt(r, 0.28, 0.28), pt(r, 0.72, 0.72));
-            painter.rect_stroke(chip, 2.0, stroke(color, width), StrokeKind::Inside);
-            for t in [0.38_f32, 0.5, 0.62] {
-                line(painter, r, (t, 0.12), (t, 0.28), color, width);
-                line(painter, r, (t, 0.72), (t, 0.88), color, width);
-                line(painter, r, (0.12, t), (0.28, t), color, width);
-                line(painter, r, (0.72, t), (0.88, t), color, width);
-            }
-        }
-        Icon::Check => {
-            polyline(painter, r, &[(0.16, 0.52), (0.40, 0.76), (0.84, 0.24)], color, width);
-        }
-        Icon::Warning => {
-            closed(
-                painter,
-                r,
-                &[(0.5, 0.12), (0.90, 0.84), (0.10, 0.84)],
-                color,
-                width,
-            );
-            line(painter, r, (0.5, 0.38), (0.5, 0.60), color, width);
-            circle(painter, r, 0.5, 0.72, 0.045, color, width, true);
-        }
-        Icon::Refresh => {
-            let pts: Vec<Pos2> = (0..=22)
-                .map(|i| {
-                    let a = -0.6 + i as f32 * (std::f32::consts::TAU * 0.82) / 22.0;
-                    let (s, c) = a.sin_cos();
-                    pt(r, 0.5 + c * 0.34, 0.5 + s * 0.34)
-                })
-                .collect();
-            painter.add(egui::Shape::line(pts, stroke(color, width)));
-            polyline(painter, r, &[(0.62, 0.10), (0.80, 0.28), (0.58, 0.34)], color, width);
-        }
-        Icon::Save => {
-            closed(
-                painter,
-                r,
-                &[
-                    (0.16, 0.16),
-                    (0.68, 0.16),
-                    (0.84, 0.32),
-                    (0.84, 0.84),
-                    (0.16, 0.84),
-                ],
-                color,
-                width,
-            );
-            let slot = Rect::from_min_max(pt(r, 0.30, 0.16), pt(r, 0.66, 0.40));
-            painter.rect_stroke(slot, 1.0, stroke(color, width), StrokeKind::Inside);
-            let label = Rect::from_min_max(pt(r, 0.30, 0.56), pt(r, 0.70, 0.84));
-            painter.rect_stroke(label, 1.0, stroke(color, width), StrokeKind::Inside);
-        }
-        Icon::Close => {
-            line(painter, r, (0.22, 0.22), (0.78, 0.78), color, width);
-            line(painter, r, (0.78, 0.22), (0.22, 0.78), color, width);
-        }
-        Icon::Min => {
-            line(painter, r, (0.20, 0.50), (0.80, 0.50), color, width);
-        }
-        Icon::Max => {
-            let sq = Rect::from_min_max(pt(r, 0.20, 0.20), pt(r, 0.80, 0.80));
-            painter.rect_stroke(sq, 1.0, stroke(color, width), StrokeKind::Inside);
-        }
-        // Caption glyphs in the Windows 11 style: 10 px box, 1 px strokes.
-        Icon::WindowMin => {
-            line(painter, r, (0.0, 0.5), (1.0, 0.5), color, width);
-        }
-        Icon::WindowMax => {
-            let sq = Rect::from_min_max(pt(r, 0.0, 0.0), pt(r, 1.0, 1.0));
-            painter.rect_stroke(sq, 0.0, stroke(color, width), StrokeKind::Inside);
-        }
-        Icon::WindowClose => {
-            line(painter, r, (0.0, 0.0), (1.0, 1.0), color, width);
-            line(painter, r, (1.0, 0.0), (0.0, 1.0), color, width);
-        }
-        Icon::Terminal => {
-            let sq = Rect::from_min_max(pt(r, 0.12, 0.18), pt(r, 0.88, 0.82));
-            painter.rect_stroke(sq, 2.0, stroke(color, width), StrokeKind::Inside);
-            polyline(painter, r, &[(0.26, 0.36), (0.42, 0.50), (0.26, 0.64)], color, width);
-            line(painter, r, (0.50, 0.64), (0.72, 0.64), color, width);
-        }
-        Icon::Cube => {
-            let top = [(0.5, 0.12), (0.86, 0.32), (0.5, 0.52), (0.14, 0.32)];
-            closed(painter, r, &top, color, width);
-            polyline(painter, r, &[(0.14, 0.32), (0.14, 0.68), (0.5, 0.88), (0.86, 0.68), (0.86, 0.32)], color, width);
-            line(painter, r, (0.5, 0.52), (0.5, 0.88), color, width);
-        }
-        Icon::Plug => {
-            line(painter, r, (0.38, 0.14), (0.38, 0.34), color, width);
-            line(painter, r, (0.62, 0.14), (0.62, 0.34), color, width);
-            closed(
-                painter,
-                r,
-                &[(0.26, 0.34), (0.74, 0.34), (0.74, 0.56), (0.5, 0.70), (0.26, 0.56)],
-                color,
-                width,
-            );
-            line(painter, r, (0.5, 0.70), (0.5, 0.88), color, width);
-        }
-        Icon::File => {
-            closed(
-                painter,
-                r,
-                &[
-                    (0.24, 0.12),
-                    (0.58, 0.12),
-                    (0.78, 0.32),
-                    (0.78, 0.88),
-                    (0.24, 0.88),
-                ],
-                color,
-                width,
-            );
-            polyline(painter, r, &[(0.58, 0.12), (0.58, 0.32), (0.78, 0.32)], color, width);
-        }
-        Icon::List => {
-            for y in [0.26_f32, 0.50, 0.74] {
-                circle(painter, r, 0.20, y, 0.045, color, width, true);
-                line(painter, r, (0.34, y), (0.84, y), color, width);
-            }
-        }
-        Icon::Edit => {
-            closed(
-                painter,
-                r,
-                &[(0.20, 0.80), (0.24, 0.60), (0.66, 0.18), (0.82, 0.34), (0.40, 0.76)],
-                color,
-                width,
-            );
-            line(painter, r, (0.56, 0.28), (0.72, 0.44), color, width);
-        }
-        Icon::Download => {
-            line(painter, r, (0.50, 0.14), (0.50, 0.64), color, width);
-            polyline(painter, r, &[(0.30, 0.46), (0.50, 0.66), (0.70, 0.46)], color, width);
-            polyline(painter, r, &[(0.16, 0.68), (0.16, 0.86), (0.84, 0.86), (0.84, 0.68)], color, width);
-        }
-        Icon::Info => {
-            circle(painter, r, 0.5, 0.5, 0.38, color, width, false);
-            line(painter, r, (0.5, 0.44), (0.5, 0.70), color, width);
-            circle(painter, r, 0.5, 0.30, 0.045, color, width, true);
-        }
-        Icon::Java => {
-            // Stylised coffee cup.
-            closed(
-                painter,
-                r,
-                &[(0.24, 0.46), (0.76, 0.46), (0.68, 0.78), (0.32, 0.78)],
-                color,
-                width,
-            );
-            polyline(painter, r, &[(0.76, 0.52), (0.88, 0.56), (0.84, 0.70), (0.72, 0.70)], color, width);
-            polyline(painter, r, &[(0.36, 0.36), (0.40, 0.24), (0.34, 0.14)], color, width);
-            polyline(painter, r, &[(0.56, 0.36), (0.60, 0.24), (0.54, 0.14)], color, width);
-        }
-        Icon::ArrowUp => {
-            line(painter, r, (0.50, 0.84), (0.50, 0.18), color, width);
-            polyline(painter, r, &[(0.26, 0.42), (0.50, 0.18), (0.74, 0.42)], color, width);
-        }
-        Icon::ToggleAll => {
-            for y in [0.16_f32, 0.56_f32] {
-                let box_rect = Rect::from_min_max(pt(r, 0.12, y), pt(r, 0.42, y + 0.28));
-                painter.rect_stroke(box_rect, 1.5, stroke(color, width), StrokeKind::Inside);
-                polyline(
-                    painter,
-                    r,
-                    &[(0.18, y + 0.14), (0.25, y + 0.21), (0.36, y + 0.07)],
-                    color,
-                    width,
-                );
-                line(painter, r, (0.56, y + 0.14), (0.88, y + 0.14), color, width);
-            }
-        }
+        Icon::Play => filled!(
+            r##"<path d="M7 4.5v15l12-7.5z" stroke="#000" stroke-width="2" stroke-linejoin="round"/>"##
+        ),
+        Icon::Stop => filled!(r#"<rect x="6" y="6" width="12" height="12" rx="2"/>"#),
+        Icon::Folder => stroke!(
+            r#"<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>"#
+        ),
+        Icon::Trash => stroke!(
+            r#"<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/>"#
+        ),
+        Icon::Gear => stroke!(
+            r#"<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>"#
+        ),
+        Icon::Back => stroke!(r#"<path d="m15 18-6-6 6-6"/>"#),
+        Icon::ChevronRight => stroke!(r#"<path d="m9 18 6-6-6-6"/>"#),
+        Icon::ChevronDown => stroke!(r#"<path d="m6 9 6 6 6-6"/>"#),
+        Icon::Plus => stroke!(r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#),
+        Icon::Search => stroke!(
+            r#"<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>"#
+        ),
+        Icon::Server => stroke!(
+            r#"<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/>"#
+        ),
+        Icon::Cpu => stroke!(
+            r#"<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>"#
+        ),
+        Icon::Memory => stroke!(
+            r#"<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>"#
+        ),
+        Icon::Check => stroke!(r#"<path d="M20 6 9 17l-5-5"/>"#),
+        Icon::Warning => stroke!(
+            r#"<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>"#
+        ),
+        Icon::Refresh => stroke!(
+            r#"<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>"#
+        ),
+        Icon::Save => stroke!(
+            r#"<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>"#
+        ),
+        Icon::Close => stroke!(r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#),
+        Icon::WindowMin => caption!(r#"<path d="M0 5h10"/>"#),
+        Icon::WindowMax => caption!(r#"<rect x="0.5" y="0.5" width="9" height="9"/>"#),
+        Icon::WindowClose => caption!(r#"<path d="M0 0l10 10M10 0L0 10"/>"#),
+        Icon::Terminal => stroke!(r#"<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>"#),
+        Icon::Cube => stroke!(
+            r#"<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>"#
+        ),
+        Icon::Plug => stroke!(
+            r#"<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>"#
+        ),
+        Icon::Download => stroke!(
+            r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>"#
+        ),
+        Icon::Info => stroke!(
+            r#"<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>"#
+        ),
+        Icon::Java => stroke!(
+            r#"<path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/>"#
+        ),
+        Icon::ArrowUp => stroke!(r#"<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>"#),
+        Icon::ToggleAll => stroke!(
+            r#"<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>"#
+        ),
     }
+}
+
+fn svg_data_with_width(icon: Icon, width: f32) -> &'static [u8] {
+    let base = svg_data(icon);
+    let needle = b"stroke-width=\"2\"";
+    if (width - 2.0).abs() < 0.005 || !base.windows(needle.len()).any(|w| w == needle) {
+        return base;
+    }
+    let key = (icon, width.to_bits());
+    type WidthCache = Mutex<HashMap<(Icon, u32), &'static [u8]>>;
+    static CACHE: OnceLock<WidthCache> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(data) = cache.lock().unwrap().get(&key) {
+        return data;
+    }
+    let text = String::from_utf8_lossy(base).replace(
+        "stroke-width=\"2\"",
+        &format!("stroke-width=\"{width:.2}\""),
+    );
+    let leaked: &'static [u8] = Vec::leak(text.into_bytes());
+    cache.lock().unwrap().insert(key, leaked);
+    leaked
+}
+
+/// Draws a vector icon inside a square box of `size` pixels, tinted with `color`.
+pub fn icon(icon: Icon, size: f32, color: Hsla, width: f32) -> impl IntoElement {
+    svg()
+        .data(svg_data_with_width(icon, width))
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
 }

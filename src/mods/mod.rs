@@ -5,7 +5,7 @@ pub mod service;
 use std::collections::HashMap;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::i18n::{Lang, t};
 use crate::model::ModLoaderType;
@@ -20,10 +20,6 @@ pub struct ModItem {
     pub file_path: String,
     pub file_size: u64,
     pub enabled: bool,
-    pub update_available: bool,
-    pub latest_version: Option<String>,
-    pub is_updating: bool,
-    pub update_succeeded: bool,
 }
 
 /// Modrinth loader names compatible with the given mod loader.
@@ -38,20 +34,8 @@ pub fn mod_loaders(loader: ModLoaderType) -> &'static [&'static str] {
     }
 }
 
-/// Modrinth loader names compatible with the given plugin loader.
-pub fn plugin_loaders(loader: ModLoaderType) -> &'static [&'static str] {
-    match loader {
-        ModLoaderType::Paper => &["paper", "bukkit", "spigot"],
-        _ => &[],
-    }
-}
-
 pub fn supports_mods(loader: ModLoaderType) -> bool {
     !mod_loaders(loader).is_empty()
-}
-
-pub fn supports_plugins(loader: ModLoaderType) -> bool {
-    !plugin_loaders(loader).is_empty()
 }
 
 pub fn supports_mod_updates(loader: ModLoaderType) -> bool {
@@ -61,9 +45,8 @@ pub fn supports_mod_updates(loader: ModLoaderType) -> bool {
 /// Strips a trailing `.disabled` so `.jar` and `.jar.disabled` share a cache key.
 pub fn clean_file_name_key(file_name: &str) -> String {
     let suffix = ".disabled";
-    if file_name.len() >= suffix.len()
-        && file_name[file_name.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
-    {
+    let lower = file_name.to_ascii_lowercase();
+    if lower.ends_with(suffix) {
         file_name[..file_name.len() - suffix.len()].to_string()
     } else {
         file_name.to_string()
@@ -86,10 +69,6 @@ pub fn parse_version(clean_name: &str, lang: Lang) -> String {
     } else {
         t(lang, "common_unknown").to_string()
     }
-}
-
-pub fn folder_exists(server_path: &str, sub_dir: &str) -> bool {
-    PathBuf::from(server_path).join(sub_dir).is_dir()
 }
 
 pub fn scan_items(dir: &Path, lang: Lang) -> Vec<ModItem> {
@@ -124,10 +103,6 @@ pub fn scan_items(dir: &Path, lang: Lang) -> Vec<ModItem> {
             file_path: path.to_string_lossy().into_owned(),
             file_size,
             enabled: !is_disabled,
-            update_available: false,
-            latest_version: None,
-            is_updating: false,
-            update_succeeded: false,
         });
     }
     items.sort_by(|a, b| {
@@ -203,17 +178,6 @@ pub fn map_get_ci<'a, V>(map: &'a HashMap<String, V>, key: &str) -> Option<&'a V
         .map(|(_, v)| v)
 }
 
-pub fn map_get_ci_mut<'a, V>(map: &'a mut HashMap<String, V>, key: &str) -> Option<&'a mut V> {
-    if map.contains_key(key) {
-        return map.get_mut(key);
-    }
-    let found = map
-        .keys()
-        .find(|k| k.eq_ignore_ascii_case(key))
-        .cloned()?;
-    map.get_mut(&found)
-}
-
 pub fn map_insert_ci<V>(map: &mut HashMap<String, V>, key: &str, value: V) {
     if map.contains_key(key) {
         map.insert(key.to_string(), value);
@@ -226,20 +190,10 @@ pub fn map_insert_ci<V>(map: &mut HashMap<String, V>, key: &str, value: V) {
     }
 }
 
-pub fn map_remove_ci<V>(map: &mut HashMap<String, V>, key: &str) -> Option<V> {
-    if let Some(v) = map.remove(key) {
-        return Some(v);
-    }
-    let found = map
-        .keys()
-        .find(|k| k.eq_ignore_ascii_case(key))
-        .cloned()?;
-    map.remove(&found)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -269,6 +223,8 @@ mod tests {
         assert_eq!(clean_file_name_key("mod.jar.disabled"), "mod.jar");
         assert_eq!(clean_file_name_key("mod.JAR.DISABLED"), "mod.JAR");
         assert_eq!(clean_file_name_key("mod.jar"), "mod.jar");
+        assert_eq!(clean_file_name_key("мод-1.0.jar.disabled"), "мод-1.0.jar");
+        assert_eq!(clean_file_name_key("мод-1.0.jar"), "мод-1.0.jar");
     }
 
     #[test]
@@ -334,16 +290,9 @@ mod tests {
         assert_eq!(mod_loaders(ModLoaderType::NeoForge), &["neoforge"]);
         assert!(mod_loaders(ModLoaderType::Vanilla).is_empty());
         assert!(mod_loaders(ModLoaderType::Paper).is_empty());
-        assert_eq!(
-            plugin_loaders(ModLoaderType::Paper),
-            &["paper", "bukkit", "spigot"]
-        );
-        assert!(plugin_loaders(ModLoaderType::Fabric).is_empty());
         assert!(supports_mods(ModLoaderType::Fabric));
         assert!(supports_mod_updates(ModLoaderType::NeoForge));
         assert!(!supports_mods(ModLoaderType::Paper));
-        assert!(supports_plugins(ModLoaderType::Paper));
-        assert!(!supports_plugins(ModLoaderType::Fabric));
     }
 
     #[test]
@@ -354,9 +303,5 @@ mod tests {
         map_insert_ci(&mut map, "ALPHA", 2);
         assert_eq!(map.len(), 1);
         assert_eq!(map_get_ci(&map, "alpha"), Some(&2));
-        *map_get_ci_mut(&mut map, "aLpHa").unwrap() = 3;
-        assert_eq!(map_get_ci(&map, "Alpha"), Some(&3));
-        assert_eq!(map_remove_ci(&mut map, "alpha"), Some(3));
-        assert!(map.is_empty());
     }
 }

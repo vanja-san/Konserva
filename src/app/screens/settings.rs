@@ -1,20 +1,24 @@
-use egui::{
-    CornerRadius, Id, Rect, RichText, ScrollArea, Sense, Ui,
-    Vec2,
-};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, Window, div, prelude::*, px};
 
 use super::super::{App, ToastKind};
 use super::Note;
+use crate::components::button::{ButtonSize, ButtonVariant, button};
+use crate::components::eid_n;
+use crate::components::tokens;
+use crate::components::{
+    BadgeTone, Segment, action_row, badge, card_row, dropdown, input_field, progress_bar,
+    section, segmented, setting_row, spinner, toggle, tooltip,
+};
 use crate::events::BgMsg;
-use crate::i18n::{t, t_fmt, Lang};
+use crate::i18n::{Lang, t, t_fmt};
 use crate::icons::{self, Icon};
 use crate::java;
 use crate::model::{
-    AppConfig, DownloadSource, JavaInstallation, Language, MinimizeToTrayMode, ThemeMode, APP_VERSION,
+    APP_VERSION, AppConfig, DownloadSource, JavaInstallation, Language, MinimizeToTrayMode,
+    ThemeMode,
 };
 use crate::paths::Paths;
 use crate::theme;
-use crate::components::{self, section, setting_row, tokens, BadgeTone, ButtonVariant};
 
 const UPDATE_INTERVALS: [u32; 8] = [1, 2, 6, 12, 24, 48, 72, 168];
 
@@ -45,692 +49,820 @@ impl SettingsUi {
 }
 
 fn interval_label(lang: Lang, hours: u32) -> String {
-    if hours >= 24 && hours % 24 == 0 {
+    if hours >= 24 && hours.is_multiple_of(24) {
         t_fmt(lang, "settings_days", &[&(hours / 24).to_string()])
     } else {
         t_fmt(lang, "settings_hours", &[&hours.to_string()])
     }
 }
 
+fn index_of<T: PartialEq>(items: &[T], value: &T) -> usize {
+    items.iter().position(|x| x == value).unwrap_or(0)
+}
+
+/// Small muted label used inside setting controls.
+fn small(pal: &theme::Palette, text: impl Into<gpui::SharedString>) -> impl IntoElement {
+    div()
+        .text_size(px(tokens::CAPTION_SIZE))
+        .text_color(pal.text_tertiary)
+        .child(text.into())
+}
+
 impl App {
-    fn note_saved(&mut self, ctx: &egui::Context) {
-        self.settings_ui.saved_at = Some(ctx.input(|i| i.time));
+    fn note_saved(&mut self) {
+        self.settings_ui.saved_at = Some(self.now());
     }
 
-    pub(super) fn settings_screen(&mut self, ui: &mut Ui) {
+    fn save_and_note(&mut self, cx: &mut Context<Self>) {
+        if self.save_config_with_toast(cx) {
+            self.note_saved();
+        }
+    }
+
+    pub(crate) fn settings_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = self.palette;
         let lang = self.lang;
-        let ctx = ui.ctx().clone();
-        let now = ctx.input(|i| i.time);
+        let now = self.now();
         self.settings_ui.update_status = self
             .settings_ui
             .update_status
             .take()
             .filter(|n| now - n.created < 8.0);
+        let weak = cx.entity().downgrade();
 
-        // Java delete confirmation
-        if let Some(id) = self.settings_ui.pending_java_delete.clone() {
-            let label = self
-                .config
-                .java_installations
-                .iter()
-                .find(|j| j.id == id)
-                .map(|j| format!("{} {} ({})", j.name, j.major_version, j.path))
-                .unwrap_or_default();
-            let message = t_fmt(lang, "settings_java_delete_message", &[&label]);
-            match components::confirm_dialog(
-                &ctx,
+        // ================= General =================
+        let weak_open_dir = weak.clone();
+        let ram_max_state = self.input(
+            "settings_ram_max",
+            &self.settings_ui.ram_max.clone(),
+            "4096",
+            window,
+            cx,
+        );
+        let ram_min_state = self.input(
+            "settings_ram_min",
+            &self.settings_ui.ram_min.clone(),
+            "1024",
+            window,
+            cx,
+        );
+        let modes = [
+            MinimizeToTrayMode::None,
+            MinimizeToTrayMode::OnClose,
+            MinimizeToTrayMode::OnMinimize,
+            MinimizeToTrayMode::Always,
+        ];
+        let tray_labels: Vec<String> = ["tray_none", "tray_on_close", "tray_on_minimize", "tray_always"]
+            .iter()
+            .map(|k| t(lang, k).to_string())
+            .collect();
+        let tray_idx = index_of(&modes, &self.config.minimize_to_tray_mode);
+        let weak_tray_open = weak.clone();
+        let weak_tray_pick = weak.clone();
+
+        let mut general_rows: Vec<AnyElement> = Vec::new();
+        let dir_row = setting_row(
+            &pal,
+            t(lang, "settings_servers_dir"),
+            t(lang, "settings_servers_dir_desc"),
+            button(
+                "settings_open_dir",
+                t(lang, "settings_open"),
+                Some(Icon::Folder),
+                ButtonVariant::Secondary,
+                ButtonSize::Md,
                 &pal,
-                t(lang, "settings_java_delete_title"),
-                &message,
-                t(lang, "delete"),
-                t(lang, "cancel"),
                 true,
-            ) {
-                Some(true) => {
-                    self.settings_ui.pending_java_delete = None;
-                    if java::remove_java(&mut self.config, &id) {
-                        self.save_config();
-                    } else {
-                        self.push_toast(&ctx, ToastKind::Error, t(lang, "settings_java_delete_failed"));
+            )
+            .on_click(move |_, _, cx| {
+                let _ = weak_open_dir.update(cx, |app, cx| {
+                    let dir = Paths::get().servers_dir();
+                    if crate::server_ops::open_folder(&dir.to_string_lossy()).is_err() {
+                        let msg = t(app.lang, "err_open_folder");
+                        app.push_toast(cx, ToastKind::Error, msg);
                     }
+                });
+            }),
+            false,
+        );
+        general_rows.push(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(dir_row)
+                .child(
+                    div()
+                        .w_full()
+                        .px(px(tokens::CARD_PADDING_X))
+                        .pb(px(tokens::ROW_PADDING_Y))
+                        .text_size(px(tokens::CAPTION_SIZE))
+                        .text_color(pal.text_tertiary)
+                        .child(Paths::get().servers_dir().to_string_lossy().to_string()),
+                )
+                .into_any_element(),
+        );
+
+        let ram_control = div()
+            .flex()
+            .items_center()
+            .gap(px(tokens::SPACE_2))
+            .child(small(&pal, t(lang, "settings_ram_max")))
+            .child(input_field(&ram_max_state, &pal, window, cx).w(px(78.0)))
+            .child(small(&pal, t(lang, "settings_ram_min")))
+            .child(input_field(&ram_min_state, &pal, window, cx).w(px(78.0)));
+        let mut ram_col = div().flex().flex_col().items_end().gap(px(2.0)).child(ram_control);
+        if self.settings_ui.ram_error.is_some() {
+            ram_col = ram_col.child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(pal.danger)
+                    .child(t(lang, "err_ram_range")),
+            );
+        }
+        general_rows.push(
+            setting_row(
+                &pal,
+                t(lang, "settings_ram"),
+                t(lang, "settings_ram_desc"),
+                ram_col,
+                true,
+            )
+            .into_any_element(),
+        );
+        general_rows.push(
+            setting_row(
+                &pal,
+                t(lang, "settings_tray"),
+                t(lang, "settings_tray_desc"),
+                dropdown(
+                    "settings_tray_mode",
+                    tray_labels[tray_idx].clone(),
+                    tray_idx,
+                    160.0,
+                    tray_labels,
+                    self.open_popup == Some("settings_tray_mode"),
+                    &pal,
+                    true,
+                    move |open, _, cx| {
+                        let _ = weak_tray_open.update(cx, |app, cx| {
+                            if open {
+                                app.open_popup = Some("settings_tray_mode");
+                            } else if app.open_popup == Some("settings_tray_mode") {
+                                app.open_popup = None;
+                            }
+                            cx.notify();
+                        });
+                    },
+                    move |idx, _, cx| {
+                        let mode = modes.get(idx).copied().unwrap_or(MinimizeToTrayMode::None);
+                        let _ = weak_tray_pick.update(cx, |app, cx| {
+                            app.config.minimize_to_tray_mode = mode;
+                            crate::tray::set_enabled(mode != MinimizeToTrayMode::None);
+                            app.save_and_note(cx);
+                            app.open_popup = None;
+                            cx.notify();
+                        });
+                    },
+                ),
+                true,
+            )
+            .into_any_element(),
+        );
+
+        // ================= Java =================
+        let mut java_rows: Vec<AnyElement> = Vec::new();
+        if self.config.java_installations.is_empty() {
+            java_rows.push(
+                card_row(
+                    &pal,
+                    div()
+                        .text_size(px(tokens::BODY_SIZE))
+                        .text_color(pal.text_tertiary)
+                        .child(t(lang, "settings_java_empty")),
+                    false,
+                )
+                .into_any_element(),
+            );
+        } else {
+            let installations = self.config.java_installations.clone();
+            for (i, java) in installations.iter().enumerate() {
+                let weak_del = weak.clone();
+                let java_id = java.id.clone();
+                let weak_default = weak.clone();
+                let java_id_default = java.id.clone();
+                let mut title_row = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(tokens::BODY_SIZE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.text)
+                            .child(java.name.clone()),
+                    );
+                if java.is_default {
+                    title_row = title_row.child(badge(
+                        t(lang, "ssettings_java_default"),
+                        BadgeTone::Accent,
+                        &pal,
+                    ));
                 }
-                Some(false) => self.settings_ui.pending_java_delete = None,
-                None => {}
+                let mut actions = div().flex().items_center().gap(px(tokens::SPACE_2)).child(
+                    button(
+                        eid_n("java_trash", i),
+                        "",
+                        Some(Icon::Trash),
+                        ButtonVariant::IconDanger,
+                        ButtonSize::Md,
+                        &pal,
+                        true,
+                    )
+                    .tooltip(tooltip(t(lang, "delete"), &pal))
+                    .on_click(move |_, _, cx| {
+                        let _ = weak_del.update(cx, |app, cx| {
+                            app.settings_ui.pending_java_delete = Some(java_id.clone());
+                            cx.notify();
+                        });
+                    }),
+                );
+                if !java.is_default {
+                    actions = actions.child(
+                        button(
+                            eid_n("java_default", i),
+                            t(lang, "settings_java_set_default"),
+                            None,
+                            ButtonVariant::Secondary,
+                            ButtonSize::Md,
+                            &pal,
+                            true,
+                        )
+                        .on_click(move |_, _, cx| {
+                            let _ = weak_default.update(cx, |app, cx| {
+                                if java::set_default_java(&mut app.config, &java_id_default) {
+                                    app.save_and_note(cx);
+                                    cx.notify();
+                                }
+                            });
+                        }),
+                    );
+                }
+                java_rows.push(
+                    card_row(
+                        &pal,
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(tokens::SPACE_3))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(tokens::TITLE_DESC_GAP))
+                                    .child(title_row)
+                                    .child(
+                                        div()
+                                            .text_size(px(tokens::CAPTION_SIZE))
+                                            .text_color(pal.text_secondary)
+                                            .child(format!(
+                                                "Java {} · {}",
+                                                java.major_version, java.version
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_size(px(tokens::CAPTION_SIZE))
+                                            .text_color(pal.text_tertiary)
+                                            .child(java.path.clone()),
+                                    ),
+                            )
+                            .child(actions),
+                        i > 0,
+                    )
+                    .into_any_element(),
+                );
             }
         }
-
-        ScrollArea::vertical()
-            .id_salt("settings_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.add_space(tokens::PAGE_PADDING_TOP);
-                components::page(ui, |ui| {
-                        // ================= General =================
-                        section(ui, &pal, t(lang, "settings_global"), |ui| {
-                            setting_row(
-                                ui,
-                                &pal,
-                                t(lang, "settings_servers_dir"),
-                                t(lang, "settings_servers_dir_desc"),
-                                |ui| {
-                                    if components::button(
-                                        ui,
-                                        &pal,
-                                        t(lang, "settings_open"),
-                                        Some(Icon::Folder),
-                                        ButtonVariant::Secondary,
-                                    )
-                                    .clicked()
-                                    {
-                                        let dir = Paths::get().servers_dir();
-                                        if crate::server_ops::open_folder(&dir.to_string_lossy()).is_err()
-                                        {
-                                            self.push_toast(&ctx, ToastKind::Error, t(lang, "err_open_folder"));
-                                        }
-                                    }
+        {
+            let weak_scan = weak.clone();
+            let weak_add = weak.clone();
+            let scanning = self.settings_ui.java_scanning;
+            let adding = self.settings_ui.java_adding;
+            let scan_label = if scanning {
+                t(lang, "settings_java_scanning")
+            } else {
+                t(lang, "settings_java_scan")
+            };
+            let row = div()
+                .flex()
+                .items_center()
+                .gap(px(tokens::SPACE_2))
+                .child(
+                    button(
+                        "java_scan",
+                        scan_label,
+                        Some(Icon::Refresh),
+                        ButtonVariant::Secondary,
+                        ButtonSize::Md,
+                        &pal,
+                        !scanning,
+                    )
+                    .on_click(move |_, _, cx| {
+                        let _ = weak_scan.update(cx, |app, cx| app.start_java_scan(cx));
+                    }),
+                )
+                .child(
+                    button(
+                        "java_add",
+                        t(lang, "settings_java_add"),
+                        Some(Icon::Plus),
+                        ButtonVariant::Secondary,
+                        ButtonSize::Md,
+                        &pal,
+                        !adding,
+                    )
+                    .on_click(move |_, window, cx| {
+                        let tx = weak_add
+                            .update(cx, |app, _| app.bg_tx.clone())
+                            .ok();
+                        if let Some(tx) = tx {
+                            crate::pickers::pick_file_async(
+                                crate::pickers::hwnd(window) as usize,
+                                t(lang, "settings_select_java").to_string(),
+                                "Java".to_string(),
+                                "exe".to_string(),
+                                move |path| {
+                                    let _ = tx.send(BgMsg::JavaFilePicked(path));
                                 },
                             );
-                            ui.horizontal(|ui| {
-                                ui.add_space(tokens::CARD_PADDING_X);
-                                ui.label(
-                                    RichText::new(Paths::get().servers_dir().to_string_lossy())
-                                        .font(tokens::caption())
-                                        .color(pal.text_tertiary),
-                                );
-                            });
-                            ui.add_space(tokens::ROW_PADDING_Y);
-
-                            setting_row(
-                                ui,
-                                &pal,
-                                t(lang, "settings_ram"),
-                                t(lang, "settings_ram_desc"),
-                                |ui| {
-                                    let mut changed = false;
-                                    let r1 = components::text_input(
-                                        ui,
-                                        &pal,
-                                        Id::unique("settings_ram_max"),
-                                        &mut self.settings_ui.ram_max,
-                                        "4096",
-                                        86.0,
-                                    );
-                                    ui.label(
-                                        RichText::new(t(lang, "settings_ram_max"))
-                                            .font(theme::font_id(12.0))
-                                            .color(pal.text_tertiary),
-                                    );
-                                    let r2 = components::text_input(
-                                        ui,
-                                        &pal,
-                                        Id::unique("settings_ram_min"),
-                                        &mut self.settings_ui.ram_min,
-                                        "1024",
-                                        86.0,
-                                    );
-                                    ui.label(
-                                        RichText::new(t(lang, "settings_ram_min"))
-                                            .font(theme::font_id(12.0))
-                                            .color(pal.text_tertiary),
-                                    );
-                                    if r1.changed() || r2.changed() {
-                                        changed = true;
-                                    }
-                                    if changed {
-                                        let min = self.settings_ui.ram_min.trim().parse::<u32>();
-                                        let max = self.settings_ui.ram_max.trim().parse::<u32>();
-                                        match (min, max) {
-                                            (Ok(min), Ok(max))
-                                                if crate::model::validate_ram(min, max).is_ok() =>
-                                            {
-                                                self.config.default_ram_min = min;
-                                                self.config.default_ram_max = max;
-                                                self.settings_ui.ram_error = None;
-                                                self.save_config();
-                                                self.settings_ui.saved_at = Some(ctx.input(|i| i.time));
-                                            }
-                                            (Ok(_), Ok(_)) => {
-                                                self.settings_ui.ram_error = Some(true);
-                                            }
-                                            _ => {
-                                                // Still typing a number.
-                                                self.settings_ui.ram_error = None;
-                                            }
-                                        }
-                                    }
-                                    if self.settings_ui.ram_error.is_some() {
-                                        ui.label(
-                                            RichText::new(t(lang, "err_ram_range"))
-                                                .font(theme::font_id(12.0))
-                                                .color(pal.danger),
-                                        );
-                                    }
-                                },
-                            );
-
-                            setting_row(
-                                ui,
-                                &pal,
-                                t(lang, "settings_tray"),
-                                t(lang, "settings_tray_desc"),
-                                |ui| {
-                                    let modes = [
-                                        MinimizeToTrayMode::None,
-                                        MinimizeToTrayMode::OnClose,
-                                        MinimizeToTrayMode::OnMinimize,
-                                        MinimizeToTrayMode::Always,
-                                    ];
-                                    let labels: Vec<String> = [
-                                        "tray_none",
-                                        "tray_on_close",
-                                        "tray_on_minimize",
-                                        "tray_always",
-                                    ]
-                                    .iter()
-                                    .map(|k| t(lang, k).to_string())
-                                    .collect();
-                                    let idx = components::select_index(&modes, &self.config.minimize_to_tray_mode);
-                                    if let Some(i) = components::dropdown(
-                                        ui,
-                                        &pal,
-                                        Id::unique("settings_tray_mode"),
-                                        &labels[idx],
-                                        160.0,
-                                        &labels,
-                                    ) {
-                                        self.config.minimize_to_tray_mode = modes[i];
-                                        crate::tray::set_enabled(modes[i] != MinimizeToTrayMode::None);
-                                        self.save_config();
-                                        self.note_saved(&ctx);
-                                    }
-                                },
-                            );
-                        });
-
-                        // ================= Java =================
-                        section(ui, &pal, t(lang, "settings_java"), |ui| {
-                            if self.config.java_installations.is_empty() {
-                                components::card_row(ui, &pal, |ui| {
-                                    ui.label(
-                                        RichText::new(t(lang, "settings_java_empty"))
-                                            .font(tokens::body())
-                                            .color(pal.text_tertiary),
-                                    );
-                                });
-                            } else {
-                                let installations = self.config.java_installations.clone();
-                                for java in &installations {
-                                    components::card_row(ui, &pal, |ui| {
-                                        ui.horizontal(|ui| {
-                                        ui.vertical(|ui| {
-                                            ui.set_width((ui.available_width() - 130.0).max(120.0));
-                                            ui.horizontal(|ui| {
-                                                ui.label(
-                                                    RichText::new(&java.name)
-                                                        .font(tokens::body_strong())
-                                                        .color(pal.text),
-                                                );
-                                                if java.is_default {
-                                                    components::badge(
-                                                        ui,
-                                                        &pal,
-                                                        t(lang, "ssettings_java_default"),
-                                                        BadgeTone::Accent,
-                                                    );
-                                                }
-                                            });
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "Java {} · {}",
-                                                    java.major_version, java.version
-                                                ))
-                                                .font(tokens::caption())
-                                                .color(pal.text_secondary),
-                                            );
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&java.path)
-                                                        .font(tokens::caption())
-                                                        .color(pal.text_tertiary),
-                                                )
-                                                .truncate(),
-                                            );
-                                        });
-                                        components::align_items::trailing(ui, tokens::SPACE_2, |ui| {
-                                            ui.add_space(tokens::CARD_PADDING_X);
-                                            if components::icon_button(ui, &pal, Icon::Trash, true)
-                                                .on_hover_text(t(lang, "delete"))
-                                                .clicked()
-                                            {
-                                                self.settings_ui.pending_java_delete =
-                                                    Some(java.id.clone());
-                                            }
-                                            if !java.is_default
-                                                && components::button(
-                                                    ui,
-                                                    &pal,
-                                                    t(lang, "settings_java_set_default"),
-                                                    None,
-                                                    ButtonVariant::Secondary,
-                                                )
-                                                .clicked()
-                                            {
-                                                if java::set_default_java(&mut self.config, &java.id) {
-                                                    self.save_config();
-                                                    self.note_saved(&ctx);
-                                                }
-                                            }
-                                        });
-                                    });
-                                    });
-                            }
-                            }
-                            components::card_row(ui, &pal, |ui| {
-                                ui.horizontal(|ui| {
-                                ui.add_enabled_ui(!self.settings_ui.java_scanning, |ui| {
-                                    if components::button(
-                                        ui,
-                                        &pal,
-                                        if self.settings_ui.java_scanning {
-                                            t(lang, "settings_java_scanning")
-                                        } else {
-                                            t(lang, "settings_java_scan")
-                                        },
-                                        Some(Icon::Refresh),
-                                        ButtonVariant::Secondary,
-                                    )
-                                    .clicked()
-                                    {
-                                        self.start_java_scan(&ctx);
-                                    }
-                                });
-                                ui.add_enabled_ui(!self.settings_ui.java_adding, |ui| {
-                                    if components::button(
-                                        ui,
-                                        &pal,
-                                        t(lang, "settings_java_add"),
-                                        Some(Icon::Plus),
-                                        ButtonVariant::Secondary,
-                                    )
-                                    .clicked()
-                                    {
-                                        let picked = rfd::FileDialog::new()
-                                            .set_title(t(lang, "settings_select_java"))
-                                            .add_filter("Java", &["exe"])
-                                            .pick_file();
-                                        if let Some(path) = picked {
-                                            self.start_java_add(&ctx, path);
-                                        }
-                                    }
-                                });
-                                if self.settings_ui.java_scanning || self.settings_ui.java_adding {
-                                    components::spinner(ui, &pal, 14.0);
-                                }
-                                });
-                            });
-                        });
-
-                        // ================= Appearance =================
-                        section(ui, &pal, t(lang, "settings_appearance"), |ui| {
-                            setting_row(
-                                ui,
-                                &pal,
-                                t(lang, "settings_theme"),
-                                t(lang, "settings_theme_desc"),
-                                |ui| {
-                                    let modes = [ThemeMode::System, ThemeMode::Dark, ThemeMode::Light];
-                                    let labels: Vec<String> = ["theme_system", "theme_dark", "theme_light"]
-                                        .iter()
-                                        .map(|k| t(lang, k).to_string())
-                                        .collect();
-                                    let idx = components::select_index(&modes, &self.config.theme);
-                                    let items: Vec<components::Segment> = labels
-                                        .iter()
-                                        .map(|l| components::Segment::text(l.as_str()))
-                                        .collect();
-                                    if let Some(i) = components::segmented(
-                                        ui,
-                                        &pal,
-                                        Id::unique("settings_theme"),
-                                        idx,
-                                        &items,
-                                        0.0,
-                                    ) {
-                                        self.set_theme(&ctx, modes[i]);
-                                        self.save_config();
-                                        self.note_saved(&ctx);
-                                    }
-                                },
-                            );
-                            setting_row(
-                                ui,
-                                &pal,
-                                t(lang, "settings_language"),
-                                t(lang, "settings_language_desc"),
-                                |ui| {
-                                    let langs = [Language::System, Language::English, Language::Russian];
-                                    let labels = [
-                                        t(lang, "settings_language_system").to_string(),
-                                        t(lang, "settings_language_english").to_string(),
-                                        t(lang, "settings_language_russian").to_string(),
-                                    ];
-                                    let idx = components::select_index(&langs, &self.config.language);
-                                    let items: Vec<components::Segment> = labels
-                                        .iter()
-                                        .map(|l| components::Segment::text(l.as_str()))
-                                        .collect();
-                                    if let Some(i) = components::segmented(
-                                        ui,
-                                        &pal,
-                                        Id::unique("settings_language"),
-                                        idx,
-                                        &items,
-                                        0.0,
-                                    ) {
-                                        self.config.language = langs[i];
-                                        self.lang = Lang::resolve(langs[i]);
-                                        self.save_config();
-                                    }
-                                },
-                            );
-                        });
-
-                        // ================= Console =================
-                        section(ui, &pal, t(lang, "settings_console"), |ui| {
-                            setting_row(
-                                ui,
-                                &pal,
-                                t(lang, "settings_console_autoscroll"),
-                                t(lang, "settings_console_autoscroll_desc"),
-                                |ui| {
-                                    if components::toggle(ui, &pal, &mut self.config.console_auto_scroll)
-                                        .changed()
-                                    {
-                                        self.save_config();
-                                        self.note_saved(&ctx);
-                                    }
-                                },
-                            );
-                            setting_row(
-                                ui,
-                                &pal,
-                                t(lang, "settings_console_wordwrap"),
-                                t(lang, "settings_console_wordwrap_desc"),
-                                |ui| {
-                                    if components::toggle(ui, &pal, &mut self.config.console_word_wrap)
-                                        .changed()
-                                    {
-                                        self.save_config();
-                                        self.note_saved(&ctx);
-                                    }
-                                },
-                            );
-                        });
-
-                        // ================= Downloads =================
-                        section(ui, &pal, t(lang, "settings_download"), |ui| {
-                            setting_row(
-                                ui,
-                                &pal,
-                                t(lang, "settings_download_source"),
-                                t(lang, "settings_download_source_desc"),
-                                |ui| {
-                                    let sources = [DownloadSource::VanillaApi, DownloadSource::Bmclapi];
-                                    let labels: Vec<String> = ["source_vanilla", "source_bmcl"]
-                                        .iter()
-                                        .map(|k| t(lang, k).to_string())
-                                        .collect();
-                                    let idx = components::select_index(&sources, &self.config.download_source);
-                                    let items: Vec<components::Segment> = labels
-                                        .iter()
-                                        .map(|l| components::Segment::text(l.as_str()))
-                                        .collect();
-                                    if let Some(i) = components::segmented(
-                                        ui,
-                                        &pal,
-                                        Id::unique("settings_download_source"),
-                                        idx,
-                                        &items,
-                                        0.0,
-                                    ) {
-                                        self.config.download_source = sources[i];
-                                        self.save_config();
-                                        self.note_saved(&ctx);
-                                    }
-                                },
-                            );
-                        });
-
-                        // ================= Updates =================
-                        section(ui, &pal, t(lang, "settings_updates"), |ui| {
-                            setting_row(
-                                ui,
-                                &pal,
-                                t(lang, "settings_check_updates"),
-                                t(lang, "settings_check_updates_desc"),
-                                |ui| {
-                                    if components::toggle(ui, &pal, &mut self.config.check_updates)
-                                        .changed()
-                                    {
-                                        self.save_config();
-                                        self.note_saved(&ctx);
-                                    }
-                                },
-                            );
-                            setting_row(
-                                ui,
-                                &pal,
-                                t(lang, "settings_check_mode"),
-                                "",
-                                |ui| {
-                                    let labels = [
-                                        t(lang, "settings_on_launch").to_string(),
-                                        t(lang, "settings_scheduled").to_string(),
-                                    ];
-                                    let idx = if self.config.check_updates { 1 } else { 0 };
-                                    let items: Vec<components::Segment> = labels
-                                        .iter()
-                                        .map(|l| components::Segment::text(l.as_str()))
-                                        .collect();
-                                    if let Some(i) = components::segmented(
-                                        ui,
-                                        &pal,
-                                        Id::unique("settings_check_mode"),
-                                        idx,
-                                        &items,
-                                        0.0,
-                                    ) {
-                                        let scheduled = i == 1;
-                                        if self.config.check_updates != scheduled {
-                                            self.config.check_updates = scheduled;
-                                            self.save_config();
-                                            self.note_saved(&ctx);
-                                        }
-                                    }
-                                },
-                            );
-                            if self.config.check_updates {
-                                setting_row(
-                                    ui,
-                                    &pal,
-                                    t(lang, "settings_check_interval"),
-                                    t(lang, "settings_check_interval_desc"),
-                                    |ui| {
-                                        let current = self.config.update_check_interval_hours;
-                                        let labels: Vec<String> = UPDATE_INTERVALS
-                                            .iter()
-                                            .map(|h| interval_label(lang, *h))
-                                            .collect();
-                                        let idx = UPDATE_INTERVALS
-                                            .iter()
-                                            .position(|h| *h == current)
-                                            .unwrap_or(4);
-                                        if let Some(i) = components::dropdown(
-                                            ui,
-                                            &pal,
-                                            Id::unique("settings_check_interval"),
-                                            &labels[idx],
-                                            160.0,
-                                            &labels,
-                                        ) {
-                                            self.config.update_check_interval_hours = UPDATE_INTERVALS[i];
-                                            self.save_config();
-                                            self.note_saved(&ctx);
-                                        }
-                                    },
-                                );
-                            }
-                            components::card_row(ui, &pal, |ui| {
-                                ui.horizontal(|ui| {
-                                ui.add_enabled_ui(
-                                    !self.update_checking && self.update_applying.is_none(),
-                                    |ui| {
-                                        if components::button(
-                                            ui,
-                                            &pal,
-                                            t(lang, "settings_check_now"),
-                                            Some(Icon::Refresh),
-                                            ButtonVariant::Secondary,
-                                        )
-                                        .clicked()
-                                        {
-                                            self.start_update_check(&ctx, true);
-                                        }
-                                    },
-                                );
-                                if self.update_checking {
-                                    components::spinner(ui, &pal, 14.0);
-                                    ui.add_space(2.0);
-                                    ui.label(
-                                        RichText::new(t(lang, "status_checking"))
-                                            .font(theme::font_id(12.0))
-                                            .color(pal.text_secondary),
-                                    );
-                                } else if let Some((percent, message)) = &self.update_applying {
-                                    components::spinner(ui, &pal, 14.0);
-                                    components::progress_bar(ui, &pal, percent / 100.0, 120.0);
-                                    ui.label(
-                                        RichText::new(message)
-                                            .font(tokens::caption())
-                                            .color(pal.text_secondary),
-                                    );
-                                } else if let Some(upd) = &self.update_available {
-                                    ui.label(
-                                        RichText::new(t_fmt(
-                                            lang,
-                                            "settings_update_available",
-                                            &[&upd.version],
-                                        ))
-                                        .font(tokens::caption())
-                                        .color(pal.accent),
-                                    );
-                                    if components::button(
-                                        ui,
-                                        &pal,
-                                        t(lang, "status_update"),
-                                        Some(Icon::Download),
-                                        ButtonVariant::Primary,
-                                    )
-                                    .clicked()
-                                    {
-                                        self.start_update_apply(&ctx);
-                                    }
-                                } else if let Some(note) = &self.settings_ui.update_status {
-                                    ui.label(
-                                        RichText::new(note.text(lang))
-                                            .font(tokens::caption())
-                                            .color(if note.good { pal.success } else { pal.danger }),
-                                    );
-                                }
-                                });
-                            });
-                        });
-
-                        // ================= About =================
-                        section(ui, &pal, t(lang, "settings_about"), |ui| {
-                            components::card_row(ui, &pal, |ui| {
-                                components::align_items::row(ui, tokens::SPACE_3, |ui| {
-                                    let (rect, _) =
-                                        ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
-                                    ui.painter().rect_filled(
-                                        rect,
-                                        CornerRadius::same(tokens::RADIUS_LG),
-                                        pal.accent,
-                                    );
-                                    icons::draw(
-                                        ui.painter(),
-                                        Rect::from_center_size(rect.center(), Vec2::splat(24.0)),
-                                        Icon::Cube,
-                                        pal.on_accent,
-                                        1.8,
-                                    );
-                                    components::align_items::column(ui, 2.0, |ui| {
-                                        components::align_items::row(ui, tokens::SPACE_2, |ui| {
-                                            ui.label(
-                                                RichText::new("Konserva")
-                                                    .font(theme::bold(17.0))
-                                                    .color(pal.text),
-                                            );
-                                            ui.label(
-                                                RichText::new(format!("v{APP_VERSION}"))
-                                                    .font(tokens::caption())
-                                                    .color(pal.text_tertiary),
-                                            );
-                                        });
-                                        ui.label(
-                                            RichText::new(t(lang, "settings_about_desc"))
-                                                .font(tokens::caption())
-                                                .color(pal.text_secondary),
-                                        );
-                                    });
-                                });
-                            });
-                            components::card_row(ui, &pal, |ui| {
-                                ui.label(
-                                    RichText::new(t(lang, "settings_supported_loaders"))
-                                        .font(tokens::caption_medium())
-                                        .color(pal.text_secondary),
-                                );
-                                ui.add_space(2.0);
-                                ui.label(
-                                    RichText::new(
-                                        "Vanilla · Forge · NeoForge · Fabric · Quilt · Paper",
-                                    )
-                                    .font(tokens::caption())
-                                    .color(pal.text_tertiary),
-                                );
-                            });
-                        });
-
-                        ui.add_space(tokens::SPACE_3);
+                        }
+                    }),
+                )
+                .when(scanning || adding, |r| {
+                    r.child(spinner("settings_java_busy", 14.0, &pal))
                 });
-            });
+            java_rows.push(
+                action_row(&pal, div().flex().items_center().child(row), !java_rows.is_empty())
+                    .into_any_element(),
+            );
+        }
+
+        // ================= Appearance =================
+        let weak_theme = weak.clone();
+        let theme_rows = vec![
+            {
+                let theme_modes = [ThemeMode::System, ThemeMode::Dark, ThemeMode::Light];
+                let labels: Vec<String> = ["theme_system", "theme_dark", "theme_light"]
+                    .iter()
+                    .map(|k| t(lang, k).to_string())
+                    .collect();
+                let idx = index_of(&theme_modes, &self.config.theme);
+                let items: Vec<Segment> = labels.iter().map(|l| Segment::text(l.clone())).collect();
+                setting_row(
+                    &pal,
+                    t(lang, "settings_theme"),
+                    t(lang, "settings_theme_desc"),
+                    segmented(
+                        "settings_theme",
+                        idx,
+                        items,
+                        None,
+                        &pal,
+                        true,
+                        move |i, _, _, cx| {
+                            let mode = theme_modes.get(i).copied().unwrap_or(ThemeMode::System);
+                            let _ = weak_theme.update(cx, |app, cx| {
+                                app.set_theme(cx, mode);
+                                app.save_and_note(cx);
+                                cx.notify();
+                            });
+                        },
+                    ),
+                    false,
+                )
+                .into_any_element()
+            },
+            {
+                let weak_lang = weak.clone();
+                let langs = [Language::System, Language::English, Language::Russian];
+                let labels = [
+                    t(lang, "settings_language_system").to_string(),
+                    t(lang, "settings_language_english").to_string(),
+                    t(lang, "settings_language_russian").to_string(),
+                ];
+                let idx = index_of(&langs, &self.config.language);
+                let items: Vec<Segment> = labels.iter().map(|l| Segment::text(l.clone())).collect();
+                setting_row(
+                    &pal,
+                    t(lang, "settings_language"),
+                    t(lang, "settings_language_desc"),
+                    segmented(
+                        "settings_language",
+                        idx,
+                        items,
+                        None,
+                        &pal,
+                        true,
+                        move |i, _, _, cx| {
+                            let language = langs.get(i).copied().unwrap_or(Language::System);
+                            let _ = weak_lang.update(cx, |app, cx| {
+                                app.config.language = language;
+                                app.lang = Lang::resolve(language);
+                                app.save_and_note(cx);
+                                cx.notify();
+                            });
+                        },
+                    ),
+                    true,
+                )
+                .into_any_element()
+            },
+        ];
+
+        // ================= Console =================
+        let weak_auto = weak.clone();
+        let weak_wrap = weak.clone();
+        let auto_scroll = self.config.console_auto_scroll;
+        let word_wrap = self.config.console_word_wrap;
+        let console_rows = vec![
+            setting_row(
+                &pal,
+                t(lang, "settings_console_autoscroll"),
+                t(lang, "settings_console_autoscroll_desc"),
+                toggle("settings_auto_scroll", auto_scroll, &pal, move |next, _, _, cx| {
+                    let _ = weak_auto.update(cx, |app, cx| {
+                        app.config.console_auto_scroll = next;
+                        app.save_and_note(cx);
+                        cx.notify();
+                    });
+                }),
+                false,
+            )
+            .into_any_element(),
+            setting_row(
+                &pal,
+                t(lang, "settings_console_wordwrap"),
+                t(lang, "settings_console_wordwrap_desc"),
+                toggle("settings_word_wrap", word_wrap, &pal, move |next, _, _, cx| {
+                    let _ = weak_wrap.update(cx, |app, cx| {
+                        app.config.console_word_wrap = next;
+                        app.save_and_note(cx);
+                        cx.notify();
+                    });
+                }),
+                true,
+            )
+            .into_any_element(),
+        ];
+
+        // ================= Downloads =================
+        let weak_download = weak.clone();
+        let sources = [DownloadSource::VanillaApi, DownloadSource::Bmclapi];
+        let source_labels: Vec<String> = ["source_vanilla", "source_bmcl"]
+            .iter()
+            .map(|k| t(lang, k).to_string())
+            .collect();
+        let source_idx = index_of(&sources, &self.config.download_source);
+        let source_items: Vec<Segment> = source_labels.iter().map(|l| Segment::text(l.clone())).collect();
+        let download_rows = vec![
+            setting_row(
+                &pal,
+                t(lang, "settings_download_source"),
+                t(lang, "settings_download_source_desc"),
+                segmented(
+                    "settings_download_source",
+                    source_idx,
+                    source_items,
+                    None,
+                    &pal,
+                    true,
+                    move |i, _, _, cx| {
+                        let source = sources.get(i).copied().unwrap_or(DownloadSource::VanillaApi);
+                        let _ = weak_download.update(cx, |app, cx| {
+                            app.config.download_source = source;
+                            app.save_and_note(cx);
+                            cx.notify();
+                        });
+                    },
+                ),
+                false,
+            )
+            .into_any_element(),
+        ];
+
+        // ================= Updates =================
+        let weak_check = weak.clone();
+        let check_updates = self.config.check_updates;
+        let scheduled = check_updates && self.config.update_check_interval_hours > 0;
+        let mode_idx = if !check_updates {
+            0
+        } else if scheduled {
+            2
+        } else {
+            1
+        };
+        let mode_labels = [
+            t(lang, "settings_check_off").to_string(),
+            t(lang, "settings_on_launch").to_string(),
+            t(lang, "settings_scheduled").to_string(),
+        ];
+        let mode_items: Vec<Segment> = mode_labels
+            .iter()
+            .map(|l| Segment::text(l.clone()))
+            .collect();
+        let mut update_rows = vec![
+            setting_row(
+                &pal,
+                t(lang, "settings_check_updates"),
+                t(lang, "settings_check_updates_desc"),
+                segmented(
+                    "settings_check_mode",
+                    mode_idx,
+                    mode_items,
+                    None,
+                    &pal,
+                    true,
+                    move |i, _, _, cx| {
+                        let _ = weak_check.update(cx, |app, cx| {
+                            match i {
+                                0 => app.config.check_updates = false,
+                                1 => {
+                                    app.config.check_updates = true;
+                                    app.config.update_check_interval_hours = 0;
+                                }
+                                _ => {
+                                    app.config.check_updates = true;
+                                    if app.config.update_check_interval_hours == 0 {
+                                        app.config.update_check_interval_hours = 24;
+                                    }
+                                }
+                            }
+                            app.save_and_note(cx);
+                            cx.notify();
+                        });
+                    },
+                ),
+                true,
+            )
+            .into_any_element(),
+        ];
+        if scheduled {
+            let current = self.config.update_check_interval_hours;
+            let labels: Vec<String> = UPDATE_INTERVALS
+                .iter()
+                .map(|h| interval_label(lang, *h))
+                .collect();
+            let idx = UPDATE_INTERVALS
+                .iter()
+                .position(|h| *h == current)
+                .unwrap_or(4);
+            let weak_open = weak.clone();
+            let weak_pick = weak.clone();
+            update_rows.push(
+                setting_row(
+                    &pal,
+                    t(lang, "settings_check_interval"),
+                    t(lang, "settings_check_interval_desc"),
+                    dropdown(
+                        "settings_check_interval",
+                        labels[idx].clone(),
+                        idx,
+                        160.0,
+                        labels,
+                        self.open_popup == Some("settings_check_interval"),
+                        &pal,
+                        true,
+                        move |open, _, cx| {
+                            let _ = weak_open.update(cx, |app, cx| {
+                                if open {
+                                    app.open_popup = Some("settings_check_interval");
+                                } else if app.open_popup == Some("settings_check_interval") {
+                                    app.open_popup = None;
+                                }
+                                cx.notify();
+                            });
+                        },
+                        move |i, _, cx| {
+                            let hours = UPDATE_INTERVALS.get(i).copied().unwrap_or(24);
+                            let _ = weak_pick.update(cx, |app, cx| {
+                                app.config.update_check_interval_hours = hours;
+                                app.save_and_note(cx);
+                                app.open_popup = None;
+                                cx.notify();
+                            });
+                        },
+                    ),
+                    true,
+                )
+                .into_any_element(),
+            );
+        }
+        {
+            let weak_now = weak.clone();
+            let weak_apply = weak.clone();
+            let checking = self.update_checking;
+            let applying = self.update_applying.clone();
+            let available = self.update_available.clone();
+            let status = self.settings_ui.update_status.clone();
+            let mut row = div()
+                .flex()
+                .items_center()
+                .gap(px(tokens::SPACE_2))
+                .child(
+                    button(
+                        "settings_check_now",
+                        t(lang, "settings_check_now"),
+                        Some(Icon::Refresh),
+                        ButtonVariant::Secondary,
+                        ButtonSize::Md,
+                        &pal,
+                        !checking && applying.is_none(),
+                    )
+                    .on_click(move |_, _, cx| {
+                        let _ = weak_now.update(cx, |app, cx| app.start_update_check(cx, true));
+                    }),
+                );
+            if checking {
+                row = row.child(spinner("settings_update_check", 14.0, &pal)).child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(pal.text_secondary)
+                        .child(t(lang, "status_checking")),
+                );
+            } else if let Some((percent, message)) = applying {
+                row = row
+                                    .child(
+                    spinner("settings_update_apply", 14.0, &pal))
+                    .child(progress_bar(percent / 100.0, 120.0, &pal))
+                    .child(
+                        div()
+                            .text_size(px(tokens::CAPTION_SIZE))
+                            .text_color(pal.text_secondary)
+                            .child(message),
+                    );
+            } else if let Some(upd) = available {
+                row = row
+                    .child(
+                        div()
+                            .text_size(px(tokens::CAPTION_SIZE))
+                            .text_color(pal.accent)
+                            .child(t_fmt(lang, "settings_update_available", &[&upd.version])),
+                    )
+                    .child(
+                        button(
+                            "settings_update_apply",
+                            t(lang, "status_update"),
+                            Some(Icon::Download),
+                            ButtonVariant::Primary,
+                            ButtonSize::Md,
+                            &pal,
+                            true,
+                        )
+                        .on_click(move |_, _, cx| {
+                            let _ = weak_apply.update(cx, |app, cx| {
+                                app.update_confirm = true;
+                                cx.notify();
+                            });
+                        }),
+                    );
+            } else if let Some(note) = status {
+                row = row.child(
+                    div()
+                        .text_size(px(tokens::CAPTION_SIZE))
+                        .text_color(if note.good { pal.success } else { pal.danger })
+                        .child(note.text(lang)),
+                );
+            }
+            update_rows.push(card_row(&pal, row, true).into_any_element());
+        }
+
+        // ================= About =================
+        let about_rows = vec![
+            card_row(
+                &pal,
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_3))
+                    .child(
+                        div()
+                            .size(px(40.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(tokens::RADIUS_LG))
+                            .bg(pal.accent)
+                            .child(
+                                icons::icon(Icon::Cube, 21.0, pal.on_accent, 1.9)
+                                    .into_any_element(),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(tokens::TITLE_DESC_GAP))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(tokens::SPACE_2))
+                                    .child(
+                                        div()
+                                            .text_size(px(tokens::HEADING_SIZE))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(pal.text)
+                                            .child("Konserva"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(tokens::CAPTION_SIZE))
+                                            .text_color(pal.text_tertiary)
+                                            .child(format!("v{APP_VERSION}")),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(tokens::CAPTION_SIZE))
+                                    .text_color(pal.text_secondary)
+                                    .child(t(lang, "settings_about_desc")),
+                            ),
+                    ),
+                false,
+            )
+            .into_any_element(),
+            card_row(
+                &pal,
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(tokens::TITLE_DESC_GAP))
+                    .child(
+                        div()
+                            .text_size(px(tokens::CAPTION_SIZE))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.text_secondary)
+                            .child(t(lang, "settings_supported_loaders")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(tokens::CAPTION_SIZE))
+                            .text_color(pal.text_tertiary)
+                            .child("Vanilla · Forge · NeoForge · Fabric · Quilt · Paper"),
+                    ),
+                true,
+            )
+            .into_any_element(),
+        ];
+
+        let content = div()
+            .w_full()
+            .px(px(tokens::PAGE_PADDING_X))
+            .pt(px(tokens::PAGE_PADDING_TOP))
+            .pb(px(tokens::SPACE_3))
+            .flex()
+            .flex_col()
+            .child(section(&pal, t(lang, "settings_global"), general_rows))
+            .child(section(&pal, t(lang, "settings_java"), java_rows))
+            .child(section(&pal, t(lang, "settings_appearance"), theme_rows))
+            .child(section(&pal, t(lang, "settings_console"), console_rows))
+            .child(section(&pal, t(lang, "settings_download"), download_rows))
+            .child(section(&pal, t(lang, "settings_updates"), update_rows))
+            .child(section(&pal, t(lang, "settings_about"), about_rows));
+
+        div()
+            .id("settings_scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .child(content)
     }
 
-    fn start_java_scan(&mut self, ctx: &egui::Context) {
+    fn start_java_scan(&mut self, cx: &mut Context<Self>) {
         if self.settings_ui.java_scanning {
             return;
         }
         self.settings_ui.java_scanning = true;
         let tx = self.bg_tx.clone();
-        let ctx = ctx.clone();
         self.runtime.spawn(async move {
             let res = tokio::task::spawn_blocking(java::scan_installed_java)
                 .await
                 .map_err(|e| format!("scan failed: {e}"));
             let _ = tx.send(BgMsg::JavaScanDone(res));
-            ctx.request_repaint();
         });
+        cx.notify();
     }
 
-    fn start_java_add(&mut self, ctx: &egui::Context, path: std::path::PathBuf) {
+    pub(crate) fn start_java_add(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         if self.settings_ui.java_adding {
             return;
         }
         self.settings_ui.java_adding = true;
         let tx = self.bg_tx.clone();
-        let ctx = ctx.clone();
         self.runtime.spawn(async move {
             let res = tokio::task::spawn_blocking(move || {
                 java::inspect_java(&path, None).ok_or_else(|| "err_java_invalid".to_string())
@@ -738,13 +870,13 @@ impl App {
             .await
             .unwrap_or_else(|e| Err(format!("check failed: {e}")));
             let _ = tx.send(BgMsg::JavaAdded(res));
-            ctx.request_repaint();
         });
+        cx.notify();
     }
 
     pub(crate) fn on_java_scan_done(
         &mut self,
-        ctx: &egui::Context,
+        cx: &mut Context<Self>,
         result: Result<Vec<JavaInstallation>, String>,
     ) {
         self.settings_ui.java_scanning = false;
@@ -786,14 +918,14 @@ impl App {
                 for j in &mut self.config.java_installations {
                     j.is_default = Some(&j.id) == self.config.default_java_id.as_ref();
                 }
-                self.save_config();
+                self.save_config_with_toast(cx);
                 let total = self.config.java_installations.len();
                 if total == 0 {
-                    self.push_toast(ctx, ToastKind::Info, t(lang, "settings_java_scan_none"));
+                    self.push_toast(cx, ToastKind::Info, t(lang, "settings_java_scan_none"));
                 } else {
                     let _ = added;
                     self.push_toast(
-                        ctx,
+                        cx,
                         ToastKind::Success,
                         t_fmt(lang, "settings_java_scan_success", &[&total.to_string()]),
                     );
@@ -801,14 +933,14 @@ impl App {
             }
             Err(e) => {
                 crate::log::warn("java", format!("scan failed: {e}"));
-                self.push_toast(ctx, ToastKind::Error, t(lang, "settings_java_scan_error"));
+                self.push_toast(cx, ToastKind::Error, t(lang, "settings_java_scan_error"));
             }
         }
     }
 
     pub(crate) fn on_java_added(
         &mut self,
-        ctx: &egui::Context,
+        cx: &mut Context<Self>,
         result: Result<JavaInstallation, String>,
     ) {
         self.settings_ui.java_adding = false;
@@ -821,20 +953,45 @@ impl App {
                     .iter()
                     .find(|j| j.path.eq_ignore_ascii_case(&java.path))
                 {
-                    let id = existing.id.clone();
-                    java.id = id;
-                } else {
-                    if self.config.java_installations.is_empty() {
-                        java.is_default = true;
-                        self.config.default_java_id = Some(java.id.clone());
-                    }
-                    self.config.java_installations.push(java);
+                    let _ = existing;
+                    self.push_toast(cx, ToastKind::Error, t(lang, "err_java_already_added"));
+                    cx.notify();
+                    return;
                 }
-                self.save_config();
-                self.push_toast(ctx, ToastKind::Success, t(lang, "settings_java_added"));
+                if self.config.java_installations.is_empty() {
+                    java.is_default = true;
+                    self.config.default_java_id = Some(java.id.clone());
+                }
+                self.config.java_installations.push(java);
+                self.save_config_with_toast(cx);
+                self.push_toast(cx, ToastKind::Success, t(lang, "settings_java_added"));
             }
-            Err(_) => {
-                self.push_toast(ctx, ToastKind::Error, t(lang, "settings_java_invalid"));
+            Err(err) => {
+                let msg = crate::i18n::t_err(lang, &err).unwrap_or_else(|| {
+                    crate::log::warn("java", format!("failed to add Java: {err}"));
+                    t(lang, "settings_java_invalid").to_string()
+                });
+                self.push_toast(cx, ToastKind::Error, msg);
+            }
+        }
+    }
+
+    /// Applies RAM field edits as the user types (valid pairs are saved at once).
+    pub(crate) fn on_settings_ram_change(&mut self, cx: &mut Context<Self>) {
+        let min = self.settings_ui.ram_min.trim().parse::<u32>();
+        let max = self.settings_ui.ram_max.trim().parse::<u32>();
+        match (min, max) {
+            (Ok(min), Ok(max)) if crate::model::validate_ram(min, max).is_ok() => {
+                self.config.default_ram_min = min;
+                self.config.default_ram_max = max;
+                self.settings_ui.ram_error = None;
+                self.save_and_note(cx);
+            }
+            (Ok(_), Ok(_)) => {
+                self.settings_ui.ram_error = Some(true);
+            }
+            _ => {
+                self.settings_ui.ram_error = Some(true);
             }
         }
     }

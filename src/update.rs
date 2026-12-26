@@ -1,11 +1,12 @@
 //! Application self-update: checks `version.json`, verifies SHA-256, extracts
-//! the archive and applies it with a batch script. Everything stays inside
-//! `downloads\` next to the executable.
+//! the archive and applies it through a native helper process. Everything stays
+//! inside `downloads\` next to the executable.
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -20,6 +21,10 @@ use crate::store;
 use crate::mods::service::to_hex;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const HELPER_FLAG: &str = "--apply-update";
+const HELPER_EXE_NAME: &str = "KonservaUpdateHelper.exe";
+const SKIP_DIRS: [&str; 5] = ["servers", "logs", "downloads", "cache", "i18n"];
+const SKIP_FILES: [&str; 3] = ["konserva.json", "config.json", "servers.json"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AvailableUpdate {
@@ -30,29 +35,21 @@ pub struct AvailableUpdate {
     pub sha256: String,
     pub changelog_url: String,
     pub release_notes: String,
+    pub required: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Default)]
 #[serde(default)]
 struct Manifest {
     #[serde(rename = "latestVersion")]
     latest_version: String,
+    #[serde(rename = "minRequiredVersion")]
+    min_required_version: String,
     downloads: HashMap<String, UpdateAsset>,
     #[serde(rename = "changelogUrl")]
     changelog_url: String,
     #[serde(rename = "releaseNotes")]
     release_notes: String,
-}
-
-impl Default for Manifest {
-    fn default() -> Self {
-        Self {
-            latest_version: String::new(),
-            downloads: HashMap::new(),
-            changelog_url: String::new(),
-            release_notes: String::new(),
-        }
-    }
 }
 
 fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
@@ -72,14 +69,20 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
     }
 }
 
-/// Like the original: a big exe is the "full" build, a small one is "deps".
+/// Like the original: a large exe is the "full" build, a small one is "deps".
+const FULL_BUILD_MIN_BYTES: u64 = 10 * 1024 * 1024;
+
+fn build_type_for_size(size: u64) -> &'static str {
+    if size > FULL_BUILD_MIN_BYTES { "full" } else { "deps" }
+}
+
 fn detect_build_type() -> &'static str {
     let size = std::env::current_exe()
         .ok()
         .and_then(|p| fs::metadata(p).ok())
         .map(|m| m.len())
         .unwrap_or(0);
-    if size > 30_000_000 { "full" } else { "deps" }
+    build_type_for_size(size)
 }
 
 pub fn is_valid_sha256(text: &str) -> bool {
@@ -117,6 +120,7 @@ pub async fn check(client: &reqwest::Client) -> Result<Option<AvailableUpdate>, 
         log::info("update", format!("no update: current {APP_VERSION} is up to date"));
         return Ok(None);
     }
+    let required = is_newer_version(APP_VERSION, manifest.min_required_version.trim());
     let build_type = detect_build_type();
     let Some(asset) = manifest
         .downloads
@@ -127,6 +131,9 @@ pub async fn check(client: &reqwest::Client) -> Result<Option<AvailableUpdate>, 
         log::warn("update", "version manifest has no download for this build");
         return Ok(None);
     };
+    if !api::is_allowed_remote_url(&asset.url) {
+        return Err("update manifest points to a disallowed download URL".to_string());
+    }
     log::info("update", format!("update available: {latest} ({})", asset.url));
     Ok(Some(AvailableUpdate {
         version: latest,
@@ -136,17 +143,29 @@ pub async fn check(client: &reqwest::Client) -> Result<Option<AvailableUpdate>, 
         sha256: asset.sha256.clone(),
         changelog_url: manifest.changelog_url,
         release_notes: manifest.release_notes,
+        required,
     }))
 }
+
+const MAX_ARCHIVE_ENTRIES: usize = 5000;
+const MAX_EXTRACTED_BYTES: u64 = 512 * 1024 * 1024;
 
 fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
     let file = File::open(zip_path).map_err(|e| format!("cannot open archive: {e}"))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("invalid archive: {e}"))?;
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err("update archive has too many entries".to_string());
+    }
     fs::create_dir_all(dest).map_err(|e| format!("cannot create update folder: {e}"))?;
+    let mut total: u64 = 0;
     for i in 0..archive.len() {
         let mut entry = archive
             .by_index(i)
             .map_err(|e| format!("cannot read archive entry: {e}"))?;
+        if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
+            log::warn("update", "skipping symlink archive entry");
+            continue;
+        }
         let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
             log::warn(
                 "update",
@@ -166,67 +185,154 @@ fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
             fs::create_dir_all(parent).map_err(|e| format!("cannot create folder: {e}"))?;
         }
         let mut out = File::create(&out_path).map_err(|e| format!("cannot write file: {e}"))?;
-        io::copy(&mut entry, &mut out).map_err(|e| format!("cannot extract file: {e}"))?;
+        let remaining = MAX_EXTRACTED_BYTES.saturating_sub(total);
+        let mut limited = (&mut entry).take(remaining + 1);
+        let written = io::copy(&mut limited, &mut out)
+            .map_err(|e| format!("cannot extract file: {e}"))?;
+        if written > remaining {
+            return Err("update archive exceeds extraction size limit".to_string());
+        }
+        total += written;
     }
     Ok(())
 }
 
-/// Escapes characters that are special inside a batch script path.
-fn sanitize_for_batch(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '%' => out.push_str("%%"),
-            '^' => out.push_str("^^"),
-            '&' => out.push_str("^&"),
-            '|' => out.push_str("^|"),
-            '<' => out.push_str("^<"),
-            '>' => out.push_str("^>"),
-            '(' => out.push_str("^("),
-            ')' => out.push_str("^)"),
-            '!' => out.push_str("^!"),
-            _ => out.push(c),
-        }
-    }
-    out
+struct HelperArgs {
+    parent_pid: u32,
+    extracted: PathBuf,
+    app_dir: PathBuf,
+    temp_dir: PathBuf,
+    app_exe: PathBuf,
 }
 
-fn write_update_script(
-    extracted: &Path,
-    app_dir: &Path,
-    temp_dir: &Path,
-    batch_path: &Path,
-) -> Result<(), String> {
-    let extracted = sanitize_for_batch(&extracted.to_string_lossy());
-    let app = sanitize_for_batch(&app_dir.to_string_lossy());
-    let temp = sanitize_for_batch(&temp_dir.to_string_lossy());
-    let content = format!(
-        "@echo off\r\n\
-chcp 65001 >nul\r\n\
-setlocal enabledelayedexpansion\r\n\
-timeout /t 2 /nobreak >nul\r\n\
-for /D %%%%D in (\"{extracted}\\*\") do (\r\n\
-    set \"folderName=%%%%~nxD\"\r\n\
-    if /i not \"!folderName!\"==\"servers\" if /i not \"!folderName!\"==\"logs\" if /i not \"!folderName!\"==\"downloads\" if /i not \"!folderName!\"==\"cache\" if /i not \"!folderName!\"==\"i18n\" (\r\n\
-        xcopy \"%%%%D\" \"{app}\\%%%%~nxD\\\" /E /Y /I /Q >nul\r\n\
-    )\r\n\
-)\r\n\
-for %%%%F in (\"{extracted}\\*.*\") do (\r\n\
-    set \"fileName=%%%%~nxF\"\r\n\
-    if /i not \"!fileName!\"==\"konserva.json\" if /i not \"!fileName!\"==\"config.json\" if /i not \"!fileName!\"==\"servers.json\" (\r\n\
-        copy /y \"%%%%F\" \"{app}\\\" >nul\r\n\
-    )\r\n\
-)\r\n\
-timeout /t 1 /nobreak >nul\r\n\
-if exist \"{temp}\" rd /s /q \"{temp}\"\r\n\
-start \"\" \"{app}\\Konserva.exe\"\r\n\
-(goto) 2>nul & del \"%%~f0\"\r\n\
-endlocal\r\nexit\r\n",
-        extracted = extracted,
-        app = app,
-        temp = temp,
+fn is_skipped_top_dir(name: &str) -> bool {
+    SKIP_DIRS.iter().any(|s| name.eq_ignore_ascii_case(s))
+}
+
+fn is_skipped_top_file(name: &str) -> bool {
+    SKIP_FILES.iter().any(|s| name.eq_ignore_ascii_case(s))
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            copy_dir_all(&src_path, &dst_path)?;
+        } else if file_type.is_file() {
+            fs::copy(&src_path, &dst_path)?;
+        }
+    }
+    Ok(())
+}
+
+fn apply_update_files(extracted: &Path, app_dir: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(extracted)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name_text = name.to_string_lossy();
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            if is_skipped_top_dir(&name_text) {
+                continue;
+            }
+            copy_dir_all(&entry.path(), &app_dir.join(&name))?;
+        } else if file_type.is_file() {
+            if is_skipped_top_file(&name_text) {
+                continue;
+            }
+            fs::copy(entry.path(), app_dir.join(&name))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn wait_for_process(pid: u32) {
+    unsafe {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+        };
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if !handle.is_null() {
+            WaitForSingleObject(handle, INFINITE);
+            CloseHandle(handle);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn wait_for_process(_pid: u32) {
+    std::thread::sleep(Duration::from_millis(1500));
+}
+
+fn run_helper(args: HelperArgs) {
+    let logs = args.app_dir.join("logs");
+    let _ = fs::create_dir_all(&logs);
+    log::init(&logs.join("konserva.log"));
+    log::info(
+        "update",
+        format!("update helper waiting for pid {}", args.parent_pid),
     );
-    fs::write(batch_path, content.as_bytes()).map_err(|e| format!("cannot write update script: {e}"))
+    wait_for_process(args.parent_pid);
+    log::info(
+        "update",
+        format!("applying update from {}", args.extracted.display()),
+    );
+    if let Err(e) = apply_update_files(&args.extracted, &args.app_dir) {
+        // Keep the extracted files for recovery and do not relaunch a half-updated app.
+        log::error("update", format!("failed to apply update files: {e}"));
+        return;
+    }
+    let _ = fs::remove_dir_all(&args.temp_dir);
+    if let Err(e) = Command::new(&args.app_exe)
+        .current_dir(&args.app_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        log::error("update", format!("failed to restart app: {e}"));
+    }
+}
+
+/// Runs the update helper mode when started with the helper flag.
+/// Returns `true` when the process should exit instead of starting the GUI.
+pub fn run_helper_if_requested() -> bool {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() != Some(OsStr::new(HELPER_FLAG)) {
+        return false;
+    }
+    let parsed = (|| {
+        let parent_pid = args.next()?.to_string_lossy().parse::<u32>().ok()?;
+        Some(HelperArgs {
+            parent_pid,
+            extracted: PathBuf::from(args.next()?),
+            app_dir: PathBuf::from(args.next()?),
+            temp_dir: PathBuf::from(args.next()?),
+            app_exe: PathBuf::from(args.next()?),
+        })
+    })();
+    if let Some(args) = parsed {
+        run_helper(args);
+    }
+    true
+}
+
+/// Removes the previous helper once it exits; the restarted app may race it.
+pub fn cleanup_stale_helper() {
+    let path = Paths::get().downloads_dir().join(HELPER_EXE_NAME);
+    for _ in 0..20 {
+        match fs::remove_file(&path) {
+            Ok(()) => break,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            Err(_) => std::thread::sleep(Duration::from_millis(25)),
+        }
+    }
 }
 
 /// Downloads, verifies, extracts and launches the update script.
@@ -247,13 +353,13 @@ pub async fn apply<F: FnMut(f32, String)>(
     let zip_path = temp_dir.join("update.zip");
     let extracted = temp_dir.join("extracted");
 
-    progress(5.0, "Preparing update".to_string());
+    progress(5.0, "update_preparing".to_string());
     if temp_dir.exists() {
         fs::remove_dir_all(&temp_dir).map_err(|e| format!("cannot clean update folder: {e}"))?;
     }
     fs::create_dir_all(&temp_dir).map_err(|e| format!("cannot create update folder: {e}"))?;
 
-    progress(10.0, "Downloading update".to_string());
+    progress(10.0, "update_downloading".to_string());
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let res = api::download_file(
         client,
@@ -267,7 +373,10 @@ pub async fn apply<F: FnMut(f32, String)>(
             });
             if let Some(total) = total {
                 let pct = (done as f32 / total as f32).clamp(0.0, 1.0);
-                progress(10.0 + pct * 70.0, format!("Downloading update ({:.0}%)", pct * 100.0));
+                progress(
+                    10.0 + pct * 70.0,
+                    format!("update_downloading|{:.0}", pct * 100.0),
+                );
             }
         },
         &cancel,
@@ -278,7 +387,7 @@ pub async fn apply<F: FnMut(f32, String)>(
         return Err(e);
     }
 
-    progress(82.0, "Verifying SHA-256".to_string());
+    progress(82.0, "update_verifying".to_string());
     let actual = sha256_file(&zip_path).map_err(|e| format!("cannot hash update: {e}"))?;
     if !actual.eq_ignore_ascii_case(update.sha256.trim()) {
         let _ = fs::remove_dir_all(&temp_dir);
@@ -295,23 +404,37 @@ pub async fn apply<F: FnMut(f32, String)>(
         }
     }
 
-    progress(88.0, "Extracting archive".to_string());
+    progress(88.0, "update_extracting".to_string());
     if let Err(e) = extract_zip(&zip_path, &extracted) {
         let _ = fs::remove_dir_all(&temp_dir);
         return Err(e);
     }
 
-    progress(96.0, "Creating update script".to_string());
+    progress(96.0, "update_preparing_helper".to_string());
+    let downloads = Paths::get().downloads_dir();
     let app_dir = Paths::get().root().to_path_buf();
-    let stamp = chrono::Local::now().format("%Y%m%d%H%M%S");
-    let batch_path = downloads.join(format!("KonservaUpdate_{stamp}.bat"));
-    write_update_script(&extracted, &app_dir, &temp_dir, &batch_path)?;
+    let app_exe = std::env::current_exe()
+        .map_err(|e| format!("cannot locate current executable: {e}"))?;
+    let helper_path = downloads.join(HELPER_EXE_NAME);
+    if let Err(e) = fs::remove_file(&helper_path)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        log::warn("update", format!("cannot remove stale update helper: {e}"));
+    }
+    if let Err(e) = fs::copy(&app_exe, &helper_path) {
+        let _ = fs::remove_dir_all(&temp_dir);
+        return Err(format!("cannot copy update helper: {e}"));
+    }
 
-    progress(100.0, "Launching update script".to_string());
-    let mut cmd = Command::new("cmd");
-    cmd.arg("/C")
-        .arg(&batch_path)
-        .current_dir(downloads)
+    progress(100.0, "update_launching_helper".to_string());
+    let mut cmd = Command::new(&helper_path);
+    cmd.arg(HELPER_FLAG)
+        .arg(std::process::id().to_string())
+        .arg(&extracted)
+        .arg(&app_dir)
+        .arg(&temp_dir)
+        .arg(&app_exe)
+        .current_dir(&downloads)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -320,8 +443,15 @@ pub async fn apply<F: FnMut(f32, String)>(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    cmd.spawn().map_err(|e| format!("cannot launch update script: {e}"))?;
-    log::info("update", format!("update script launched: {}", batch_path.display()));
+    if let Err(e) = cmd.spawn() {
+        let _ = fs::remove_file(&helper_path);
+        let _ = fs::remove_dir_all(&temp_dir);
+        return Err(format!("cannot launch update helper: {e}"));
+    }
+    log::info(
+        "update",
+        format!("update helper launched: {}", helper_path.display()),
+    );
     Ok(())
 }
 
@@ -357,15 +487,46 @@ mod tests {
     }
 
     #[test]
-    fn batch_paths_are_escaped() {
-        assert_eq!(sanitize_for_batch("C:\\A&B\\100%"), "C:\\A^&B\\100%%");
-        assert_eq!(sanitize_for_batch("C:\\plain"), "C:\\plain");
+    fn skipped_entries_are_case_insensitive() {
+        assert!(is_skipped_top_dir("Servers"));
+        assert!(is_skipped_top_dir("LOGS"));
+        assert!(is_skipped_top_dir("downloads"));
+        assert!(!is_skipped_top_dir("mods"));
+        assert!(is_skipped_top_file("Konserva.json"));
+        assert!(is_skipped_top_file("servers.json"));
+        assert!(!is_skipped_top_file("Konserva.exe"));
+    }
+
+    #[test]
+    fn apply_update_files_copies_while_preserving_user_data() {
+        let base = std::env::temp_dir().join(format!(
+            "konserva_update_test_{}_{}",
+            std::process::id(),
+            chrono::Local::now().format("%H%M%S%.f")
+        ));
+        let extracted = base.join("extracted");
+        let app_dir = base.join("app");
+        fs::create_dir_all(extracted.join("mods")).unwrap();
+        fs::create_dir_all(extracted.join("servers")).unwrap();
+        fs::create_dir_all(&app_dir).unwrap();
+        fs::write(extracted.join("Konserva.exe"), b"new").unwrap();
+        fs::write(extracted.join("mods/lib.jar"), b"lib").unwrap();
+        fs::write(extracted.join("servers/evil.json"), b"evil").unwrap();
+        fs::write(extracted.join("konserva.json"), b"evil").unwrap();
+        fs::write(app_dir.join("konserva.json"), b"keep").unwrap();
+        apply_update_files(&extracted, &app_dir).unwrap();
+        assert_eq!(fs::read(app_dir.join("Konserva.exe")).unwrap(), b"new");
+        assert_eq!(fs::read(app_dir.join("mods/lib.jar")).unwrap(), b"lib");
+        assert_eq!(fs::read(app_dir.join("konserva.json")).unwrap(), b"keep");
+        assert!(!app_dir.join("servers/evil.json").exists());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
     fn manifest_parsing() {
         let json = r#"{
             "latestVersion": "1.21.0",
+            "minRequiredVersion": "1.5.0",
             "downloads": {
                 "full": {"url": "https://example.invalid/full.zip", "sizeBytes": 10, "sha256": "abc"},
                 "deps": {"url": "https://example.invalid/deps.zip", "sizeBytes": 5, "sha256": "def"}
@@ -374,7 +535,17 @@ mod tests {
         }"#;
         let manifest: Manifest = serde_json::from_str(json).unwrap();
         assert_eq!(manifest.latest_version, "1.21.0");
+        assert_eq!(manifest.min_required_version, "1.5.0");
         assert_eq!(manifest.downloads["deps"].size_bytes, 5);
         assert_eq!(manifest.changelog_url, "https://example.invalid/log");
+        assert!(is_newer_version(APP_VERSION, &manifest.min_required_version));
+    }
+
+    #[test]
+    fn build_type_uses_lowered_size_threshold() {
+        assert_eq!(build_type_for_size(5_000_000), "deps");
+        assert_eq!(build_type_for_size(15_327_232), "full");
+        assert_eq!(build_type_for_size(FULL_BUILD_MIN_BYTES), "deps");
+        assert_eq!(build_type_for_size(FULL_BUILD_MIN_BYTES + 1), "full");
     }
 }
