@@ -328,12 +328,6 @@ impl App {
                                     .child(title_row)
                                     .child(
                                         div()
-                                            .text_size(px(tokens::CAPTION_SIZE))
-                                            .text_color(pal.text_secondary)
-                                            .child(java.name.clone()),
-                                    )
-                                    .child(
-                                        div()
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .text_size(px(tokens::CAPTION_SIZE))
