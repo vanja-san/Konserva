@@ -535,7 +535,7 @@ pub fn sync_base_theme(cx: &mut App, pal: &Palette) {
     colors.secondary = pal.control;
     colors.secondary_foreground = pal.text;
     colors.muted = pal.control;
-    colors.muted_foreground = pal.text_secondary;
+    colors.muted_foreground = pal.text_tertiary;
     colors.accent = pal.hover;
     colors.accent_foreground = pal.text;
     colors.destructive = pal.danger_fill;
