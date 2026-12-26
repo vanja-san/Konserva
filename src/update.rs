@@ -31,7 +31,6 @@ pub struct AvailableUpdate {
     pub version: String,
     pub asset_name: String,
     pub url: String,
-    pub size_bytes: u64,
     pub sha256: String,
     pub changelog_url: String,
     pub release_notes: String,
@@ -67,22 +66,6 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
         (Some(c), Some(l)) => l > c,
         _ => false,
     }
-}
-
-/// Like the original: a large exe is the "full" build, a small one is "deps".
-const FULL_BUILD_MIN_BYTES: u64 = 10 * 1024 * 1024;
-
-fn build_type_for_size(size: u64) -> &'static str {
-    if size > FULL_BUILD_MIN_BYTES { "full" } else { "deps" }
-}
-
-fn detect_build_type() -> &'static str {
-    let size = std::env::current_exe()
-        .ok()
-        .and_then(|p| fs::metadata(p).ok())
-        .map(|m| m.len())
-        .unwrap_or(0);
-    build_type_for_size(size)
 }
 
 pub fn is_valid_sha256(text: &str) -> bool {
@@ -121,14 +104,8 @@ pub async fn check(client: &reqwest::Client) -> Result<Option<AvailableUpdate>, 
         return Ok(None);
     }
     let required = is_newer_version(APP_VERSION, manifest.min_required_version.trim());
-    let build_type = detect_build_type();
-    let Some(asset) = manifest
-        .downloads
-        .get(build_type)
-        .filter(|a| !a.url.is_empty())
-        .or_else(|| manifest.downloads.values().find(|a| !a.url.is_empty()))
-    else {
-        log::warn("update", "version manifest has no download for this build");
+    let Some(asset) = manifest.downloads.values().find(|a| !a.url.is_empty()) else {
+        log::warn("update", "version manifest has no download");
         return Ok(None);
     };
     if !api::is_allowed_remote_url(&asset.url) {
@@ -139,7 +116,6 @@ pub async fn check(client: &reqwest::Client) -> Result<Option<AvailableUpdate>, 
         version: latest,
         asset_name: asset.url.rsplit('/').next().unwrap_or("update.zip").to_string(),
         url: asset.url.clone(),
-        size_bytes: asset.size_bytes,
         sha256: asset.sha256.clone(),
         changelog_url: manifest.changelog_url,
         release_notes: manifest.release_notes,
@@ -366,12 +342,7 @@ pub async fn apply<F: FnMut(f32, String)>(
         &update.url,
         &zip_path,
         |done, total| {
-            let total = total.filter(|t| *t > 0).or(if update.size_bytes > 0 {
-                Some(update.size_bytes)
-            } else {
-                None
-            });
-            if let Some(total) = total {
+            if let Some(total) = total.filter(|t| *t > 0) {
                 let pct = (done as f32 / total as f32).clamp(0.0, 1.0);
                 progress(
                     10.0 + pct * 70.0,
@@ -392,16 +363,6 @@ pub async fn apply<F: FnMut(f32, String)>(
     if !actual.eq_ignore_ascii_case(update.sha256.trim()) {
         let _ = fs::remove_dir_all(&temp_dir);
         return Err("update SHA-256 mismatch".to_string());
-    }
-    if update.size_bytes > 0 {
-        let size = fs::metadata(&zip_path).map(|m| m.len()).unwrap_or(0);
-        if size != update.size_bytes {
-            let _ = fs::remove_dir_all(&temp_dir);
-            return Err(format!(
-                "update size mismatch: expected {} bytes, got {size}",
-                update.size_bytes
-            ));
-        }
     }
 
     progress(88.0, "update_extracting".to_string());
@@ -528,24 +489,15 @@ mod tests {
             "latestVersion": "1.21.0",
             "minRequiredVersion": "1.5.0",
             "downloads": {
-                "full": {"url": "https://example.invalid/full.zip", "sizeBytes": 10, "sha256": "abc"},
-                "deps": {"url": "https://example.invalid/deps.zip", "sizeBytes": 5, "sha256": "def"}
+                "exe": {"url": "https://example.invalid/Konserva.exe", "sha256": "abc"}
             },
             "changelogUrl": "https://example.invalid/log"
         }"#;
         let manifest: Manifest = serde_json::from_str(json).unwrap();
         assert_eq!(manifest.latest_version, "1.21.0");
         assert_eq!(manifest.min_required_version, "1.5.0");
-        assert_eq!(manifest.downloads["deps"].size_bytes, 5);
+        assert_eq!(manifest.downloads["exe"].url, "https://example.invalid/Konserva.exe");
         assert_eq!(manifest.changelog_url, "https://example.invalid/log");
         assert!(is_newer_version(APP_VERSION, &manifest.min_required_version));
-    }
-
-    #[test]
-    fn build_type_uses_lowered_size_threshold() {
-        assert_eq!(build_type_for_size(5_000_000), "deps");
-        assert_eq!(build_type_for_size(15_327_232), "full");
-        assert_eq!(build_type_for_size(FULL_BUILD_MIN_BYTES), "deps");
-        assert_eq!(build_type_for_size(FULL_BUILD_MIN_BYTES + 1), "full");
     }
 }
