@@ -260,7 +260,10 @@ impl App {
                             .text_size(px(tokens::BODY_SIZE))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(pal.text)
-                            .child(java.name.clone()),
+                            .child(format!(
+                                "Java {} · {}",
+                                java.major_version, java.version
+                            )),
                     );
                 if java.is_default {
                     title_row = title_row.child(badge(
@@ -327,10 +330,7 @@ impl App {
                                         div()
                                             .text_size(px(tokens::CAPTION_SIZE))
                                             .text_color(pal.text_secondary)
-                                            .child(format!(
-                                                "Java {} · {}",
-                                                java.major_version, java.version
-                                            )),
+                                            .child(java.name.clone()),
                                     )
                                     .child(
                                         div()
