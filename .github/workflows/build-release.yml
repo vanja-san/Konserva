@@ -1,0 +1,252 @@
+name: Build Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, e.g. 1.2.0 (must match version in Cargo.toml)'
+        required: true
+      create_release:
+        description: 'Create GitHub Release after build'
+        required: true
+        type: boolean
+        default: true
+      generate_changelog:
+        description: 'Generate changelog from commits since last tag'
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+        fetch-tags: true
+
+    - name: Setup Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Validate version
+      shell: pwsh
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+      run: |
+        $version = $env:INPUT_VERSION.Trim()
+        if ($version -match '^[vV]') { $version = $version.Substring(1) }
+
+        $line = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+        if (-not $line) { throw "Could not read version from Cargo.toml" }
+        $cargoVersion = $line.Matches[0].Groups[1].Value
+
+        if ($version -ne $cargoVersion) {
+          throw "Input version '$version' does not match Cargo.toml version '$cargoVersion'"
+        }
+
+        "RELEASE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        Write-Host "Releasing v$version"
+
+    - name: Generate Changelog
+      id: changelog
+      shell: pwsh
+      env:
+        GENERATE_CHANGELOG: ${{ inputs.generate_changelog }}
+      run: |
+        $version = $env:RELEASE_VERSION
+        $outputFile = "CHANGELOG_RELEASE.md"
+        $currentTag = "v$version"
+        $repo = $env:GITHUB_REPOSITORY
+        $sb = [System.Text.StringBuilder]::new()
+
+        if ($env:GENERATE_CHANGELOG -eq "true") {
+          $allTags = @(git tag --sort=-version:refname)
+          $previousTag = $null
+          if ($allTags.Count -gt 0) {
+            $prevCandidates = @($allTags | Where-Object { $_ -ne $currentTag })
+            if ($prevCandidates.Count -gt 0) { $previousTag = $prevCandidates[0] }
+          }
+
+          if ($previousTag) {
+            Write-Host "Collecting commits: $previousTag..HEAD"
+            $commits = git log "$previousTag..HEAD" --pretty=format:"%h|%s" --no-merges
+          } else {
+            Write-Host "No previous tag - taking the last 30 commits"
+            $commits = git log HEAD --pretty=format:"%h|%s" --no-merges -n 30
+          }
+
+          $categories = [ordered]@{
+            "🚀 Features"    = @()
+            "🐛 Bug Fixes"   = @()
+            "⚡ Performance" = @()
+            "🔨 Refactoring" = @()
+            "📚 Docs"        = @()
+            "📝 Other"       = @()
+          }
+
+          if ($commits) {
+            foreach ($line in $commits) {
+              if (-not $line.Trim()) { continue }
+              $parts = $line -split '\|', 2
+              if ($parts.Length -lt 2) { continue }
+              $hash = $parts[0]
+              $msg = $parts[1]
+
+              $category = "📝 Other"
+              $cleanMsg = $msg
+
+              if     ($msg -match '^feat(\([^)]+\))?!?:\s*(.+)$')     { $category = "🚀 Features";    $cleanMsg = $Matches[2] }
+              elseif ($msg -match '^fix(\([^)]+\))?!?:\s*(.+)$')      { $category = "🐛 Bug Fixes";   $cleanMsg = $Matches[2] }
+              elseif ($msg -match '^perf(\([^)]+\))?!?:\s*(.+)$')     { $category = "⚡ Performance"; $cleanMsg = $Matches[2] }
+              elseif ($msg -match '^refactor(\([^)]+\))?!?:\s*(.+)$') { $category = "🔨 Refactoring"; $cleanMsg = $Matches[2] }
+              elseif ($msg -match '^docs(\([^)]+\))?!?:\s*(.+)$')     { $category = "📚 Docs";        $cleanMsg = $Matches[2] }
+              elseif ($msg -match '^(chore|style|test|ci|build)(\([^)]+\))?!?:\s*(.+)$') {
+                continue
+              }
+
+              $commitUrl = "https://github.com/$repo/commit/$hash"
+              $categories[$category] += "- $cleanMsg ([$hash]($commitUrl))"
+            }
+          }
+
+          [void]$sb.AppendLine("## 📝 What's Changed")
+          [void]$sb.AppendLine()
+
+          $hasChanges = $false
+          foreach ($cat in $categories.Keys) {
+            if ($categories[$cat].Count -eq 0) { continue }
+            $hasChanges = $true
+            [void]$sb.AppendLine("### $cat")
+            [void]$sb.AppendLine()
+            foreach ($item in $categories[$cat]) {
+              [void]$sb.AppendLine($item)
+            }
+            [void]$sb.AppendLine()
+          }
+
+          if (-not $hasChanges) {
+            [void]$sb.AppendLine("_No changes since the previous release._")
+            [void]$sb.AppendLine()
+          }
+        } else {
+          [void]$sb.AppendLine("Konserva v$version")
+          [void]$sb.AppendLine()
+        }
+
+        [void]$sb.AppendLine("## 📦 Download")
+        [void]$sb.AppendLine()
+        [void]$sb.AppendLine("- ``Konserva-v$version.exe`` - portable Windows x64 executable, no installer or runtime required.")
+        [void]$sb.AppendLine()
+
+        if ($previousTag) {
+          [void]$sb.AppendLine("---")
+          [void]$sb.AppendLine()
+          [void]$sb.AppendLine("**📋 [Full Changelog](https://github.com/$repo/compare/${previousTag}...${currentTag})**")
+        } else {
+          [void]$sb.AppendLine("---")
+          [void]$sb.AppendLine()
+          [void]$sb.AppendLine("**📋 [Full Changelog](https://github.com/$repo/commits/${currentTag})**")
+        }
+
+        [System.IO.File]::WriteAllText(
+          (Join-Path $PWD $outputFile),
+          $sb.ToString(),
+          [System.Text.UTF8Encoding]::new($false))
+
+        Write-Host "`n===== Generated changelog ====="
+        Get-Content $outputFile -Raw
+
+    - name: Run tests
+      run: cargo test --locked
+
+    - name: Build release
+      run: cargo build --release --locked
+
+    - name: Stage release executable
+      shell: pwsh
+      run: |
+        $version = $env:RELEASE_VERSION
+        $source = "target/release/Konserva.exe"
+        if (-not (Test-Path $source)) { throw "Missing release executable: $source" }
+        $assetName = "Konserva-v$version.exe"
+        Copy-Item -Path $source -Destination $assetName -Force
+        Write-Host "Staged $assetName ($((Get-Item $assetName).Length) bytes)"
+
+    - name: Upload release artifact
+      uses: actions/upload-artifact@v6
+      with:
+        name: Konserva-v${{ env.RELEASE_VERSION }}-exe
+        path: Konserva-v${{ env.RELEASE_VERSION }}.exe
+        retention-days: 30
+
+    - name: Create GitHub Release
+      if: inputs.create_release == true
+      uses: softprops/action-gh-release@v3
+      with:
+        tag_name: v${{ env.RELEASE_VERSION }}
+        name: Konserva v${{ env.RELEASE_VERSION }}
+        body_path: CHANGELOG_RELEASE.md
+        draft: false
+        prerelease: false
+        files: Konserva-v${{ env.RELEASE_VERSION }}.exe
+        token: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Update version manifest with real hash
+      if: inputs.create_release == true
+      shell: pwsh
+      run: |
+        $version = $env:RELEASE_VERSION
+        $repo = $env:GITHUB_REPOSITORY
+        $assetName = "Konserva-v$version.exe"
+        $file = Get-Item $assetName
+        $hash = (Get-FileHash $assetName -Algorithm SHA256).Hash.ToLowerInvariant()
+        $manifestPath = ".github/version.json"
+
+        $manifest = [ordered]@{
+          latestVersion      = $version
+          minRequiredVersion = "0.0.1"
+          downloads          = [ordered]@{
+            exe = [ordered]@{
+              url       = "https://github.com/$repo/releases/download/v$version/$assetName"
+              sizeBytes = $file.Length
+              assetName = $assetName
+              sha256    = $hash
+            }
+          }
+          releaseNotes = ""
+          changelogUrl = "https://github.com/$repo/releases/tag/v$version"
+        }
+
+        $json = $manifest | ConvertTo-Json -Depth 5
+        $dir = Split-Path -Parent $manifestPath
+        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+        [System.IO.File]::WriteAllText(
+          (Join-Path $PWD $manifestPath),
+          $json,
+          [System.Text.UTF8Encoding]::new($false))
+
+        Write-Host "Wrote $manifestPath for v$version"
+        Write-Host "  $assetName  $($file.Length) bytes  $hash"
+
+    - name: Commit updated version manifest
+      if: inputs.create_release == true
+      shell: pwsh
+      run: |
+        git config user.name  "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git add .github/version.json
+        git diff --cached --quiet
+        if ($LASTEXITCODE -eq 0) {
+          Write-Host "version.json unchanged"
+        } else {
+          git commit -m "chore: update version manifest for v$env:RELEASE_VERSION"
+          git push
+        }

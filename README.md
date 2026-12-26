@@ -27,7 +27,7 @@ Create, run, and manage local Minecraft servers without editing configs by hand.
 
 ## Run
 
-Download a release, extract the archive, and run `Konserva.exe`. No installer is required.
+Download `Konserva-v<version>.exe` from a release and run it. No installer is required.
 
 ## Build
 
