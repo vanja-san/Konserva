@@ -111,11 +111,18 @@ pub fn dropdown(
     on_pick: impl Fn(usize, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let pal = *pal;
-    let _ = &current;
+    let auto_width = width > 0.0;
+    let label = div()
+        .when(auto_width, |d| d.flex_none())
+        .when(!auto_width, |d| d.flex_1().min_w(px(0.0)))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .child(current);
     let trigger = BaseButton::new(eid(format!("{id}:trigger")))
         .h(px(tokens::CONTROL_HEIGHT))
-        .when(width > 0.0, |b| b.w(px(width)))
-        .when(width <= 0.0, |b| b.w_full())
+        .when(auto_width, |b| b.flex_none())
+        .when(!auto_width, |b| b.w_full())
         .px(px(tokens::CONTROL_PADDING_X))
         .flex()
         .items_center()
@@ -132,15 +139,7 @@ pub fn dropdown(
             b.cursor(gpui::CursorStyle::PointingHand)
                 .hover(move |s| s.bg(pal.input_bg_hover).border_color(pal.border_strong))
         })
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(current),
-        )
+        .child(label)
         .child(icons::icon(Icon::ChevronDown, 14.0, pal.text_tertiary, 1.7).into_any_element());
 
     let popup_width = if width > 0.0 { width.max(150.0) } else { 200.0 };
