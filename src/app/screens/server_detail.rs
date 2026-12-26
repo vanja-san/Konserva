@@ -5,7 +5,7 @@ use gpui::{
 use super::super::{App, Screen, ToastKind};
 use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::tokens;
-use crate::components::{Segment, footer_bar, input_field, segmented, tooltip};
+use crate::components::{dropdown, dropdown_width, footer_bar, input_field, tooltip};
 use crate::i18n::t;
 use crate::icons::{self, Icon};
 use crate::model::{ModLoaderType, ServerStatus};
@@ -165,34 +165,47 @@ impl App {
         if self.detail_tab == 1 && addons_label.is_none() {
             self.detail_tab = 0;
         }
-        let mut items: Vec<Segment> = vec![Segment::text(t(lang, "tab_console"))];
+        let mut labels: Vec<String> = vec![t(lang, "tab_console").to_string()];
         let mut tab_ids: Vec<usize> = vec![0];
         if let Some(label) = addons_label {
-            items.push(Segment::text(label));
+            labels.push(label.to_string());
             tab_ids.push(1);
         }
-        items.push(Segment::text(t(lang, "tab_settings")));
+        labels.push(t(lang, "tab_settings").to_string());
         tab_ids.push(2);
-        items.push(Segment::text(t(lang, "tab_properties")));
+        labels.push(t(lang, "tab_properties").to_string());
         tab_ids.push(3);
         let selected = tab_ids
             .iter()
             .position(|&id| id == self.detail_tab)
             .unwrap_or(0);
-        let weak_tab = weak.clone();
+        let width = dropdown_width(&labels);
+        let weak_tab_open = weak.clone();
+        let weak_tab_pick = weak.clone();
         let tab_ids_click = tab_ids.clone();
         let id_tab = server.id.clone();
-        let bar_w = (f32::from(window.viewport_size().width) - 2.0 * tokens::PAGE_PADDING_X).max(120.0);
-        let tabs = segmented(
+        let tabs = dropdown(
             "detail_pages",
+            labels[selected].clone(),
             selected,
-            items,
-            Some(bar_w),
+            width,
+            labels,
+            self.open_popup == Some("detail_pages"),
             &pal,
             true,
-            move |idx, _, _, cx| {
+            move |open, _, cx| {
+                let _ = weak_tab_open.update(cx, |app, cx| {
+                    if open {
+                        app.open_popup = Some("detail_pages");
+                    } else if app.open_popup == Some("detail_pages") {
+                        app.open_popup = None;
+                    }
+                    cx.notify();
+                });
+            },
+            move |idx, _, cx| {
                 let id = tab_ids_click.get(idx).copied().unwrap_or(0);
-                let _ = weak_tab.update(cx, |app, cx| {
+                let _ = weak_tab_pick.update(cx, |app, cx| {
                     if id == 3 && app.detail_tab != 3 {
                         app.load_properties(&id_tab, Some(super::PropStatus::Loaded));
                     }

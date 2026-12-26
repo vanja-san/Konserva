@@ -346,7 +346,7 @@ fn queue_all_prop_inputs(&mut self) {
                             labels.push(value.clone());
                         }
                         let current_idx = values.iter().position(|v| v.eq_ignore_ascii_case(&value));
-                        if values.len() <= 3 && current_idx.is_some() {
+                        if values.len() == 2 && current_idx.is_some() {
                             let items: Vec<Segment> =
                                 labels.iter().map(|l| Segment::text(l.clone())).collect();
                             let weak_seg = weak.clone();

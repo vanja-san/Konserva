@@ -6,8 +6,8 @@ use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::eid_n;
 use crate::components::tokens;
 use crate::components::{
-    BadgeTone, Segment, action_row, badge, card_row, dropdown, input_field, progress_bar,
-    section, segmented, setting_row, spinner, toggle, tooltip,
+    BadgeTone, Segment, action_row, badge, card_row, dropdown, dropdown_width, input_field,
+    progress_bar, section, segmented, setting_row, spinner, toggle, tooltip,
 };
 use crate::events::BgMsg;
 use crate::i18n::{Lang, t, t_fmt};
@@ -413,7 +413,6 @@ impl App {
         }
 
         // ================= Appearance =================
-        let weak_theme = weak.clone();
         let theme_rows = vec![
             {
                 let theme_modes = [ThemeMode::System, ThemeMode::Dark, ThemeMode::Light];
@@ -422,23 +421,38 @@ impl App {
                     .map(|k| t(lang, k).to_string())
                     .collect();
                 let idx = index_of(&theme_modes, &self.config.theme);
-                let items: Vec<Segment> = labels.iter().map(|l| Segment::text(l.clone())).collect();
+                let width = dropdown_width(&labels);
+                let weak_theme_open = weak.clone();
+                let weak_theme_pick = weak.clone();
                 setting_row(
                     &pal,
                     t(lang, "settings_theme"),
                     t(lang, "settings_theme_desc"),
-                    segmented(
+                    dropdown(
                         "settings_theme",
+                        labels[idx].clone(),
                         idx,
-                        items,
-                        None,
+                        width,
+                        labels,
+                        self.open_popup == Some("settings_theme"),
                         &pal,
                         true,
-                        move |i, _, _, cx| {
+                        move |open, _, cx| {
+                            let _ = weak_theme_open.update(cx, |app, cx| {
+                                if open {
+                                    app.open_popup = Some("settings_theme");
+                                } else if app.open_popup == Some("settings_theme") {
+                                    app.open_popup = None;
+                                }
+                                cx.notify();
+                            });
+                        },
+                        move |i, _, cx| {
                             let mode = theme_modes.get(i).copied().unwrap_or(ThemeMode::System);
-                            let _ = weak_theme.update(cx, |app, cx| {
+                            let _ = weak_theme_pick.update(cx, |app, cx| {
                                 app.set_theme(cx, mode);
                                 app.save_and_note(cx);
+                                app.open_popup = None;
                                 cx.notify();
                             });
                         },
@@ -448,32 +462,47 @@ impl App {
                 .into_any_element()
             },
             {
-                let weak_lang = weak.clone();
                 let langs = [Language::System, Language::English, Language::Russian];
-                let labels = [
+                let labels: Vec<String> = [
                     t(lang, "settings_language_system").to_string(),
                     t(lang, "settings_language_english").to_string(),
                     t(lang, "settings_language_russian").to_string(),
-                ];
+                ]
+                .to_vec();
                 let idx = index_of(&langs, &self.config.language);
-                let items: Vec<Segment> = labels.iter().map(|l| Segment::text(l.clone())).collect();
+                let width = dropdown_width(&labels);
+                let weak_lang_open = weak.clone();
+                let weak_lang_pick = weak.clone();
                 setting_row(
                     &pal,
                     t(lang, "settings_language"),
                     t(lang, "settings_language_desc"),
-                    segmented(
+                    dropdown(
                         "settings_language",
+                        labels[idx].clone(),
                         idx,
-                        items,
-                        None,
+                        width,
+                        labels,
+                        self.open_popup == Some("settings_language"),
                         &pal,
                         true,
-                        move |i, _, _, cx| {
+                        move |open, _, cx| {
+                            let _ = weak_lang_open.update(cx, |app, cx| {
+                                if open {
+                                    app.open_popup = Some("settings_language");
+                                } else if app.open_popup == Some("settings_language") {
+                                    app.open_popup = None;
+                                }
+                                cx.notify();
+                            });
+                        },
+                        move |i, _, cx| {
                             let language = langs.get(i).copied().unwrap_or(Language::System);
-                            let _ = weak_lang.update(cx, |app, cx| {
+                            let _ = weak_lang_pick.update(cx, |app, cx| {
                                 app.config.language = language;
                                 app.lang = Lang::resolve(language);
                                 app.save_and_note(cx);
+                                app.open_popup = None;
                                 cx.notify();
                             });
                         },
@@ -566,28 +595,38 @@ impl App {
         } else {
             1
         };
-        let mode_labels = [
+        let mode_labels: Vec<String> = vec![
             t(lang, "settings_check_off").to_string(),
             t(lang, "settings_on_launch").to_string(),
             t(lang, "settings_scheduled").to_string(),
         ];
-        let mode_items: Vec<Segment> = mode_labels
-            .iter()
-            .map(|l| Segment::text(l.clone()))
-            .collect();
+        let mode_width = dropdown_width(&mode_labels);
+        let weak_check_open = weak.clone();
         let mut update_rows = vec![
             setting_row(
                 &pal,
                 t(lang, "settings_check_updates"),
                 t(lang, "settings_check_updates_desc"),
-                segmented(
+                dropdown(
                     "settings_check_mode",
+                    mode_labels[mode_idx].clone(),
                     mode_idx,
-                    mode_items,
-                    None,
+                    mode_width,
+                    mode_labels,
+                    self.open_popup == Some("settings_check_mode"),
                     &pal,
                     true,
-                    move |i, _, _, cx| {
+                    move |open, _, cx| {
+                        let _ = weak_check_open.update(cx, |app, cx| {
+                            if open {
+                                app.open_popup = Some("settings_check_mode");
+                            } else if app.open_popup == Some("settings_check_mode") {
+                                app.open_popup = None;
+                            }
+                            cx.notify();
+                        });
+                    },
+                    move |i, _, cx| {
                         let _ = weak_check.update(cx, |app, cx| {
                             match i {
                                 0 => app.config.check_updates = false,
@@ -603,6 +642,7 @@ impl App {
                                 }
                             }
                             app.save_and_note(cx);
+                            app.open_popup = None;
                             cx.notify();
                         });
                     },
