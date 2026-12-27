@@ -44,7 +44,6 @@ fn caption_cell(
         .items_center()
         .justify_center()
         .bg(active_bg.unwrap_or(gpui::transparent_black()))
-        .cursor(gpui::CursorStyle::PointingHand)
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(press_bg))
         .on_click(move |ev, window, cx| {
@@ -75,36 +74,12 @@ impl App {
             .border_b_1()
             .border_color(pal.divider);
 
-        if with_back {
-            let weak = this.clone();
-            bar = bar.child(caption_cell(
-                "title_back",
-                t(lang, "back"),
-                Icon::Back,
-                17.0,
-                1.8,
-                pal.text,
-                &pal,
-                false,
-                None,
-                move |_, _, cx| {
-                    let _ = weak.update(cx, |app, cx| {
-                        app.screen = Screen::Servers;
-                        app.open_popup = None;
-                        cx.notify();
-                    });
-                },
-            ));
-        }
-
-        // Only the free area next to the caption buttons drags the window.
-        // The buttons stay outside it, so clicks reach them and never move the window.
+        // The app mark stays at the left edge on every screen; the back cell follows it.
         bar = bar.child(
             div()
-                .id("title_drag")
+                .id("title_drag_icon")
                 .ml(px(12.0))
-                .flex_1()
-                .min_w(px(0.0))
+                .flex_none()
                 .h_full()
                 .flex()
                 .items_center()
@@ -118,10 +93,48 @@ impl App {
                         .rounded(px(6.0))
                         .bg(pal.accent_soft())
                         .child(icons::icon(Icon::Cube, 13.0, pal.accent, 2.0).into_any_element()),
+                ),
+        );
+
+        if with_back {
+            let weak = this.clone();
+            bar = bar.child(
+                caption_cell(
+                    "title_back",
+                    t(lang, "back"),
+                    Icon::Back,
+                    17.0,
+                    1.8,
+                    pal.text,
+                    &pal,
+                    false,
+                    None,
+                    move |_, _, cx| {
+                        let _ = weak.update(cx, |app, cx| {
+                            app.screen = Screen::Servers;
+                            app.open_popup = None;
+                            cx.notify();
+                        });
+                    },
                 )
+                .cursor(gpui::CursorStyle::PointingHand),
+            );
+        }
+
+        // Only the free area next to the caption buttons drags the window.
+        // The buttons stay outside it, so clicks reach them and never move the window.
+        bar = bar.child(
+            div()
+                .id("title_drag")
+                .ml(px(9.0))
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .flex()
+                .items_center()
+                .window_control_area(WindowControlArea::Drag)
                 .child(
                     div()
-                        .ml(px(9.0))
                         .text_size(px(crate::components::tokens::SUBHEADING_SIZE))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(pal.text)
@@ -131,28 +144,31 @@ impl App {
 
         // Gear cell next to the window buttons.
         let weak = this.clone();
-        bar = bar.child(caption_cell(
-            "title_gear",
-            t(lang, "settings"),
-            Icon::Gear,
-            17.0,
-            1.7,
-            if is_settings { pal.accent } else { pal.text },
-            &pal,
-            false,
-            if is_settings { Some(pal.accent_soft()) } else { None },
-            move |_, _, cx| {
-                let _ = weak.update(cx, |app, cx| {
-                    app.open_popup = None;
-                    app.screen = if app.screen == Screen::Settings {
-                        Screen::Servers
-                    } else {
-                        Screen::Settings
-                    };
-                    cx.notify();
-                });
-            },
-        ));
+        bar = bar.child(
+            caption_cell(
+                "title_gear",
+                t(lang, "settings"),
+                Icon::Gear,
+                17.0,
+                1.7,
+                if is_settings { pal.accent } else { pal.text },
+                &pal,
+                false,
+                if is_settings { Some(pal.accent_soft()) } else { None },
+                move |_, _, cx| {
+                    let _ = weak.update(cx, |app, cx| {
+                        app.open_popup = None;
+                        app.screen = if app.screen == Screen::Settings {
+                            Screen::Servers
+                        } else {
+                            Screen::Settings
+                        };
+                        cx.notify();
+                    });
+                },
+            )
+            .cursor(gpui::CursorStyle::PointingHand),
+        );
 
         bar = bar
             .child(

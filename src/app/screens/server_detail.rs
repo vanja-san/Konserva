@@ -171,9 +171,9 @@ impl App {
             items.push(Segment::text(label));
             tab_ids.push(1);
         }
-        items.push(Segment::text(t(lang, "tab_settings")));
+        items.push(Segment::icon(Icon::Gear, t(lang, "tab_settings")));
         tab_ids.push(2);
-        items.push(Segment::text(t(lang, "tab_properties")));
+        items.push(Segment::icon(Icon::ToggleAll, t(lang, "tab_properties")));
         tab_ids.push(3);
         let selected = tab_ids
             .iter()

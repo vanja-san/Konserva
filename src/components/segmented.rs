@@ -27,6 +27,15 @@ impl Segment {
             tooltip: None,
         }
     }
+
+    /// Icon-only segment, pinned to the right edge of a fixed-width control.
+    pub fn icon(icon: Icon, tip: impl Into<SharedString>) -> Self {
+        Self {
+            label: SharedString::from(""),
+            icon: Some(icon),
+            tooltip: Some(tip.into()),
+        }
+    }
 }
 
 const TRACK_PAD: f32 = 2.0;
