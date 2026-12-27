@@ -28,6 +28,15 @@ impl Segment {
         }
     }
 
+    /// Segment with a leading icon and a visible label.
+    pub fn with_icon(label: impl Into<SharedString>, icon: Icon) -> Self {
+        Self {
+            label: label.into(),
+            icon: Some(icon),
+            tooltip: None,
+        }
+    }
+
     /// Icon-only segment, pinned to the right edge of a fixed-width control.
     pub fn icon(icon: Icon, tip: impl Into<SharedString>) -> Self {
         Self {

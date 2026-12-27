@@ -74,28 +74,6 @@ impl App {
             .border_b_1()
             .border_color(pal.divider);
 
-        // The app mark stays at the left edge on every screen; the back cell follows it.
-        bar = bar.child(
-            div()
-                .id("title_drag_icon")
-                .ml(px(12.0))
-                .flex_none()
-                .h_full()
-                .flex()
-                .items_center()
-                .window_control_area(WindowControlArea::Drag)
-                .child(
-                    div()
-                        .size(px(20.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(6.0))
-                        .bg(pal.accent_soft())
-                        .child(icons::icon(Icon::Cube, 13.0, pal.accent, 2.0).into_any_element()),
-                ),
-        );
-
         if with_back {
             let weak = this.clone();
             bar = bar.child(
@@ -126,7 +104,7 @@ impl App {
         bar = bar.child(
             div()
                 .id("title_drag")
-                .ml(px(9.0))
+                .ml(px(6.0))
                 .flex_1()
                 .min_w(px(0.0))
                 .h_full()
@@ -135,6 +113,17 @@ impl App {
                 .window_control_area(WindowControlArea::Drag)
                 .child(
                     div()
+                        .size(px(20.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .bg(pal.accent_soft())
+                        .child(icons::icon(Icon::Cube, 13.0, pal.accent, 2.0).into_any_element()),
+                )
+                .child(
+                    div()
+                        .ml(px(9.0))
                         .text_size(px(crate::components::tokens::SUBHEADING_SIZE))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(pal.text)

@@ -157,18 +157,18 @@ impl App {
             );
 
         // Page switcher: console, add-ons, settings, properties.
-        let addons_label = match server.loader_type() {
-            ModLoaderType::Paper => Some(t(lang, "tab_plugins")),
+        let addons_tab = match server.loader_type() {
+            ModLoaderType::Paper => Some((t(lang, "tab_plugins"), Icon::Plug)),
             ModLoaderType::Vanilla => None,
-            _ => Some(t(lang, "tab_mods")),
+            _ => Some((t(lang, "tab_mods"), Icon::Cube)),
         };
-        if self.detail_tab == 1 && addons_label.is_none() {
+        if self.detail_tab == 1 && addons_tab.is_none() {
             self.detail_tab = 0;
         }
-        let mut items: Vec<Segment> = vec![Segment::text(t(lang, "tab_console"))];
+        let mut items: Vec<Segment> = vec![Segment::with_icon(t(lang, "tab_console"), Icon::Terminal)];
         let mut tab_ids: Vec<usize> = vec![0];
-        if let Some(label) = addons_label {
-            items.push(Segment::text(label));
+        if let Some((label, icon)) = addons_tab {
+            items.push(Segment::with_icon(label, icon));
             tab_ids.push(1);
         }
         items.push(Segment::icon(Icon::Gear, t(lang, "tab_settings")));
@@ -206,7 +206,7 @@ impl App {
         let body: AnyElement = match self.detail_tab {
             0 => self.console_tab(window, cx, &server.id, active),
             1 => {
-                if addons_label.is_some() {
+                if addons_tab.is_some() {
                     self.mods_tab(window, cx, &server).into_any_element()
                 } else {
                     self.console_tab(window, cx, &server.id, active)
