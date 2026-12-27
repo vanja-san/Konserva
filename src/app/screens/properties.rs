@@ -6,10 +6,10 @@ use gpui::{AnyElement, Context, IntoElement, Window, div, prelude::*, px};
 
 use super::super::App;
 use crate::components::button::{ButtonSize, ButtonVariant, button};
-use crate::components::eid;
 use crate::components::tokens;
 use crate::components::{
-    Segment, dropdown, footer_bar, input_field, section, segmented, setting_row, toggle,
+    Segment, dropdown, footer_bar, input_field, scroll_area, section, segmented, setting_row,
+    toggle,
 };
 use crate::i18n::{Lang, t};
 use crate::icons::Icon;
@@ -440,18 +440,19 @@ fn queue_all_prop_inputs(&mut self) {
             .flex_col()
             .children(sections_el);
 
-        let scroll_id = eid(format!("properties_scroll_{server_id}"));
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(
-                div()
-                    .id(scroll_id)
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .overflow_y_scroll()
-                    .child(content),
+                scroll_area(
+                    format!("properties_scroll_{server_id}"),
+                    &pal,
+                    cx.entity(),
+                    content,
+                )
+                .flex_1()
+                .min_h(px(0.0)),
             )
             .child(footer)
             .into_any_element()

@@ -11,7 +11,7 @@ use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::eid_n;
 use crate::components::tokens;
 use crate::components::{
-    TileTone, badge, empty_state, spinner, tile, toggle, tooltip,
+    TileTone, badge, empty_state, scroll_area, spinner, tile, toggle, tooltip,
 };
 use crate::events::BgMsg;
 use crate::i18n::{t, t_fmt};
@@ -1416,19 +1416,22 @@ impl App {
                         .into_any_element(),
                 );
             }
-            div()
-                .id(gpui::ElementId::Name(
-                    format!("mods_scroll_{}", server.id).into(),
-                ))
-                .flex_1()
-                .min_h(px(0.0))
-                .w_full()
-                .overflow_y_scroll()
-                .px(px(tokens::PAGE_PADDING_X))
-                .pt(px(2.0))
-                .pb(px(10.0))
-                .child(div().w_full().flex().flex_col().children(cards))
-                .into_any_element()
+            scroll_area(
+                format!("mods_scroll_{}", server.id),
+                &pal,
+                cx.entity(),
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .px(px(tokens::PAGE_PADDING_X))
+                    .pt(px(2.0))
+                    .pb(px(10.0))
+                    .children(cards),
+            )
+            .flex_1()
+            .min_h(px(0.0))
+            .into_any_element()
         };
 
         div()

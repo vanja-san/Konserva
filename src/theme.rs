@@ -240,7 +240,7 @@ impl Palette {
             self.border_strong = glass((255, 255, 255), self.accent, 0.50, 0.36);
             self.divider = white(16.0 / 255.0);
             self.input_bg = black(52.0 / 255.0);
-            self.input_bg_hover = glass((255, 255, 255), self.accent, 0.30, 0.14);
+            self.input_bg_hover = glass((255, 255, 255), self.accent, 0.12, 0.035);
             self.control = glass((255, 255, 255), self.accent, 0.35, 0.08);
             self.control_selected = glass((255, 255, 255), self.accent, 0.35, 0.17);
             self.hover = white(26.0 / 255.0);

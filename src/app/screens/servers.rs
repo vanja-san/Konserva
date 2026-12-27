@@ -7,7 +7,7 @@ use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::{empty_state, search_field, tile};
 use crate::components::{dropdown, dropdown_width};
 use crate::components::tokens;
-use crate::components::{TileTone, eid_n, tooltip};
+use crate::components::{TileTone, eid_n, scroll_area, tooltip};
 use crate::i18n::t;
 use crate::icons::{self, Icon};
 use crate::model::{Server, ServerStatus};
@@ -439,17 +439,22 @@ impl App {
                         .into_any_element(),
                 );
             }
-            div()
-                .id("servers_scroll")
-                .flex_1()
-                .min_h(px(0.0))
-                .w_full()
-                .pt(px(tokens::SPACE_3))
-                .pb(px(10.0))
-                .px(px(tokens::PAGE_PADDING_X))
-                .overflow_y_scroll()
-                .child(div().w_full().flex().flex_col().children(cards))
-                .into_any_element()
+            scroll_area(
+                "servers_scroll",
+                &pal,
+                cx.entity(),
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .pt(px(tokens::SPACE_3))
+                    .pb(px(10.0))
+                    .px(px(tokens::PAGE_PADDING_X))
+                    .children(cards),
+            )
+            .flex_1()
+            .min_h(px(0.0))
+            .into_any_element()
         };
 
         div()

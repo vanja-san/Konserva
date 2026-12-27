@@ -7,7 +7,7 @@ use super::{Note, UpnpCheckKind};
 use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::tokens;
 use crate::components::{
-    action_row, card_row, dropdown, footer_bar, input_field, section, setting_row,
+    action_row, card_row, dropdown, footer_bar, input_field, scroll_area, section, setting_row,
     spinner, textarea_field, toggle,
 };
 use crate::events::BgMsg;
@@ -544,12 +544,14 @@ impl App {
             .flex()
             .flex_col()
             .child(
-                div()
-                    .id(gpui::ElementId::Name(format!("ssettings_scroll_{}", server.id).into()))
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .overflow_y_scroll()
-                    .child(content),
+                scroll_area(
+                    format!("ssettings_scroll_{}", server.id),
+                    &pal,
+                    cx.entity(),
+                    content,
+                )
+                .flex_1()
+                .min_h(px(0.0)),
             )
             .child(footer)
     }

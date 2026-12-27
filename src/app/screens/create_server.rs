@@ -8,7 +8,7 @@ use crate::api;
 use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::tokens;
 use crate::components::{
-    dropdown, input_field, input_field_disabled, progress_bar_fluid, spinner, toggle,
+    dropdown, input_field, input_field_disabled, progress_bar_fluid, scroll_area, spinner, toggle,
 };
 use crate::events::BgMsg;
 use crate::i18n::t;
@@ -937,12 +937,9 @@ impl App {
                         .shadow_lg()
                         .child(header)
                         .child(
-                            div()
-                                .id("create_scroll")
+                            scroll_area("create_scroll", &pal, cx.entity(), card)
                                 .flex_1()
-                                .min_h(px(0.0))
-                                .overflow_y_scroll()
-                                .child(card),
+                                .min_h(px(0.0)),
                         )
                         .child(footer)
                         .with_animation(

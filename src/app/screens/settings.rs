@@ -7,7 +7,7 @@ use crate::components::eid_n;
 use crate::components::tokens;
 use crate::components::{
     BadgeTone, Segment, action_row, badge, card_row, dropdown, dropdown_width, input_field,
-    progress_bar, section, segmented, setting_row, spinner, toggle, tooltip,
+    progress_bar, scroll_area, section, segmented, setting_row, spinner, toggle, tooltip,
 };
 use crate::events::BgMsg;
 use crate::i18n::{Lang, t, t_fmt};
@@ -869,11 +869,7 @@ impl App {
             .child(section(&pal, t(lang, "settings_updates"), update_rows))
             .child(section(&pal, t(lang, "settings_about"), about_rows));
 
-        div()
-            .id("settings_scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .child(content)
+        scroll_area("settings_scroll", &pal, cx.entity(), content).size_full()
     }
 
     fn start_java_scan(&mut self, cx: &mut Context<Self>) {

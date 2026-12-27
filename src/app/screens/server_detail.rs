@@ -5,7 +5,9 @@ use gpui::{
 use super::super::{App, Screen, ToastKind};
 use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::tokens;
-use crate::components::{Segment, footer_bar, input_field, segmented, tooltip};
+use crate::components::{
+    Segment, footer_bar, input_field, scroll_area_with, segmented, tooltip,
+};
 use crate::i18n::t;
 use crate::icons::{self, Icon};
 use crate::model::{ModLoaderType, ServerStatus};
@@ -298,18 +300,20 @@ impl App {
                         .into_any_element()
                 })
                 .collect();
-            div()
-                .id("console_scroll")
-                .flex_1()
-                .min_h(px(0.0))
-                .w_full()
-                .overflow_y_scroll()
-                .track_scroll(&self.console_scroll)
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .children(rows)
-                .into_any_element()
+            scroll_area_with(
+                "console_scroll",
+                self.console_scroll.clone(),
+                &pal,
+                cx.entity(),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .children(rows),
+            )
+            .flex_1()
+            .min_h(px(0.0))
+            .into_any_element()
         };
 
         let bottom_gap = if active { 0.0 } else { tokens::SPACE_3 };

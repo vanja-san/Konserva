@@ -1,12 +1,20 @@
 //! Text input presentation: single-line fields and multiline text areas
 //! wrapping gpui-base's Input / Textarea editors (editing, selection, IME).
 
-use gpui::{App, ClickEvent, Div, Entity, IntoElement, Window, div, prelude::*, px};
+use gpui::{
+    App, ClickEvent, Div, ElementId, Entity, EntityId, IntoElement, Stateful, Window, div,
+    prelude::*, px,
+};
 use gpui_base::input::{Input, InputState, Textarea, TextareaState};
 
 use super::tokens;
 use crate::icons::{self, Icon};
 use crate::theme::Palette;
+
+/// Element ids make the shell stateful so hover styles repaint on the same frame.
+fn shell_id(name: &'static str, id: EntityId) -> ElementId {
+    ElementId::NamedInteger(name.into(), id.as_u64())
+}
 
 fn focused_input(state: &Entity<InputState>, window: &Window, cx: &App) -> bool {
     state.read(cx).presentation().focus_handle().is_focused(window)
@@ -23,9 +31,10 @@ pub fn input_field(
     pal: &Palette,
     window: &Window,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     let focused = focused_input(state, window, cx);
     gpui::div()
+        .id(shell_id("input_field", state.entity_id()))
         .h(px(tokens::CONTROL_HEIGHT))
         .min_w(px(80.0))
         .px(px(tokens::CONTROL_PADDING_X))
@@ -50,7 +59,7 @@ pub fn input_field_disabled(
     pal: &Palette,
     window: &Window,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     input_field(state, pal, window, cx)
         .text_color(pal.text_tertiary)
         .opacity(0.7)
@@ -64,10 +73,11 @@ pub fn search_field(
     on_clear: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     window: &Window,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     let focused = focused_input(state, window, cx);
     let right_pad = if has_text { 32.0 } else { 10.0 };
     gpui::div()
+        .id(shell_id("search_field", state.entity_id()))
         .relative()
         .h(px(tokens::CONTROL_HEIGHT))
         .min_w(px(80.0))
@@ -123,9 +133,10 @@ pub fn textarea_field(
     pal: &Palette,
     window: &Window,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     let focused = focused_textarea(state, window, cx);
     gpui::div()
+        .id(shell_id("textarea_field", state.entity_id()))
         .w_full()
         .min_h(px(72.0))
         .px(px(tokens::CONTROL_PADDING_X))
