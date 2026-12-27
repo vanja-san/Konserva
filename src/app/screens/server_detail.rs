@@ -6,7 +6,7 @@ use super::super::{App, Screen, ToastKind};
 use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::tokens;
 use crate::components::{
-    Segment, footer_bar, input_field, scroll_area_with, segmented, tooltip,
+    Segment, TileTone, footer_bar, input_field, scroll_area_with, segmented, tile, tooltip,
 };
 use crate::i18n::t;
 use crate::icons::{self, Icon};
@@ -58,42 +58,51 @@ impl App {
                     .flex_1()
                     .min_w(px(0.0))
                     .flex()
-                    .flex_col()
-                    .gap(px(tokens::TITLE_DESC_GAP))
+                    .items_center()
+                    .gap(px(tokens::LIST_TILE_GAP))
+                    .child(tile(TileTone::Neutral, Icon::Cube, 36.0, 19.0, &pal))
                     .child(
                         div()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(tokens::TITLE_SIZE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal.text)
-                            .child(server.name.clone()),
-                    )
-                    .child(
-                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
                             .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .text_size(px(tokens::CAPTION_SIZE))
-                            .font_weight(FontWeight::MEDIUM)
-                            .whitespace_nowrap()
+                            .flex_col()
+                            .gap(px(tokens::TITLE_DESC_GAP))
                             .child(
                                 div()
-                                    .text_color(pal.text_secondary)
-                                    .child(server.mc_version.clone()),
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(tokens::TITLE_SIZE))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(pal.text)
+                                    .child(server.name.clone()),
                             )
-                            .child(div().text_color(pal.text_tertiary).child("·"))
                             .child(
                                 div()
-                                    .text_color(pal.text_secondary)
-                                    .child(server.loader_type().display_name()),
-                            )
-                            .child(div().text_color(pal.text_tertiary).child("·"))
-                            .child(
-                                div()
-                                    .text_color(pal.text_tertiary)
-                                    .child(format!("{} {}", t(lang, "port"), server.port)),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .text_size(px(tokens::CAPTION_SIZE))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .whitespace_nowrap()
+                                    .child(
+                                        div()
+                                            .text_color(pal.text_secondary)
+                                            .child(server.mc_version.clone()),
+                                    )
+                                    .child(div().text_color(pal.text_tertiary).child("·"))
+                                    .child(
+                                        div()
+                                            .text_color(pal.text_secondary)
+                                            .child(server.loader_type().display_name()),
+                                    )
+                                    .child(div().text_color(pal.text_tertiary).child("·"))
+                                    .child(
+                                        div()
+                                            .text_color(pal.text_tertiary)
+                                            .child(format!("{} {}", t(lang, "port"), server.port)),
+                                    ),
                             ),
                     ),
             )
