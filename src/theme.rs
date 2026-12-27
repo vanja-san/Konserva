@@ -124,7 +124,7 @@ impl Palette {
             hover: white(24.0 / 255.0),
             pressed: white(14.0 / 255.0),
             selected: hsla(0x60CDFF, 30.0 / 255.0),
-            console_bg: c(0x0B0F0E),
+            console_bg: c(0x232323),
             console_text: c(0xCCCCCC),
             popup_bg: c(0x242424),
             overlay: black(150.0 / 255.0),
@@ -163,8 +163,8 @@ impl Palette {
             hover: black(15.0 / 255.0),
             pressed: black(9.0 / 255.0),
             selected: hsla(0x005FB8, 22.0 / 255.0),
-            console_bg: c(0x0E1211),
-            console_text: c(0xCCCCCC),
+            console_bg: c(0xFFFFFF),
+            console_text: c(0x333333),
             popup_bg: c(0xFFFFFF),
             overlay: black(96.0 / 255.0),
             status_gray: black(130.0 / 255.0),
@@ -246,7 +246,7 @@ impl Palette {
             self.hover = white(26.0 / 255.0);
             self.pressed = white(14.0 / 255.0);
             self.popup_bg = tinted((0x20, 0x20, 0x20), self.accent, 0.03);
-            self.console_bg = tinted((0x0D, 0x0D, 0x10), self.accent, 0.03);
+            self.console_bg = self.card;
             self.overlay = black(150.0 / 255.0);
         } else {
             self.card = glass((255, 255, 255), self.accent, 0.10, 0.80);
@@ -261,6 +261,7 @@ impl Palette {
             self.hover = black(15.0 / 255.0);
             self.pressed = black(9.0 / 255.0);
             self.popup_bg = tinted((0xF5, 0xF4, 0xF3), self.accent, 0.025);
+            self.console_bg = self.card;
             self.overlay = black(80.0 / 255.0);
         }
         self

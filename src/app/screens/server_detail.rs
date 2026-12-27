@@ -327,6 +327,8 @@ impl App {
             .flex_col()
             .rounded(px(tokens::RADIUS_LG))
             .bg(pal.console_bg)
+            .border_1()
+            .border_color(pal.border)
             .child(output);
 
         let mut column = div().size_full().flex().flex_col().child(console);

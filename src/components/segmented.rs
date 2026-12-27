@@ -74,7 +74,8 @@ pub fn segmented(
 ) -> impl IntoElement {
     let on_select = Rc::new(on_select);
     let pal = *pal;
-    let selected_fill = pal.accent_soft();
+    let selected_fill = pal.accent.opacity(if pal.is_dark { 0.28 } else { 0.20 });
+    let selected_border = pal.accent.opacity(0.55);
     let icon_only = |s: &Segment| s.label.is_empty() && s.icon.is_some();
 
     let mut text_segs = Vec::new();
@@ -99,7 +100,7 @@ pub fn segmented(
             .bg(if is_selected { selected_fill } else { gpui::transparent_black() })
             .border_1()
             .border_color(if is_selected {
-                pal.accent.opacity(0.30)
+                selected_border
             } else {
                 gpui::transparent_black()
             })
@@ -143,7 +144,7 @@ pub fn segmented(
         .items_center()
         .gap(px(SEG_GAP))
         .rounded(px(TRACK_RADIUS))
-        .bg(pal.control)
+        .bg(pal.input_bg)
         .border_1()
         .border_color(pal.border);
     track = match width {
