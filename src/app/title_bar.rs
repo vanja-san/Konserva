@@ -154,11 +154,7 @@ impl App {
                 move |_, _, cx| {
                     let _ = weak.update(cx, |app, cx| {
                         app.open_popup = None;
-                        app.screen = if app.screen == Screen::Settings {
-                            Screen::Servers
-                        } else {
-                            Screen::Settings
-                        };
+                        app.screen = Screen::Settings;
                         cx.notify();
                     });
                 },
