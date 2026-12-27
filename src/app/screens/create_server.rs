@@ -494,7 +494,11 @@ impl App {
                     .min_h(px(tokens::BUTTON_HEIGHT))
                     .flex()
                     .items_center()
-                    .gap(px(tokens::SPACE_2))
+                    .gap(px(if installing {
+                        tokens::SPACE_4
+                    } else {
+                        tokens::SPACE_2
+                    }))
                     .child(left_action)
                     .child(footer_content),
             );

@@ -758,10 +758,6 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Определение версии NeoForge...",
         ),
         "installer_downloading_file" => ("Downloading {}...", "Загрузка {}..."),
-        "installer_downloading_percent" => (
-            "Downloading {}... ({}%)",
-            "Загрузка {}... ({}%)",
-        ),
         "installer_complete" => ("Installation complete", "Установка завершена"),
 
         // App settings

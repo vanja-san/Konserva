@@ -117,10 +117,8 @@ async fn download_range(
     let (start, end) = range;
     let rep = reporter.clone();
     let label = label.to_string();
-    reporter.progress(
-        t_fmt(reporter.lang, "installer_downloading_file", &[&label]),
-        Some(start),
-    );
+    let text = t_fmt(reporter.lang, "installer_downloading_file", &[&label]);
+    reporter.progress(text.clone(), Some(start));
     let mut last = -2.0f32;
     let res = api::download_file(
         client,
@@ -132,12 +130,7 @@ async fn download_range(
                 let mapped = start + (end - start) * pct;
                 if (mapped - last).abs() >= 1.0 {
                     last = mapped;
-                    let text = t_fmt(
-                        rep.lang,
-                        "installer_downloading_percent",
-                        &[&label, &format!("{:.0}", pct * 100.0)],
-                    );
-                    rep.progress(text, Some(mapped));
+                    rep.progress(text.clone(), Some(mapped));
                 }
             }
         },
