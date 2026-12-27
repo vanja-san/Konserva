@@ -11,7 +11,7 @@ use crate::theme;
 #[allow(clippy::too_many_arguments)]
 fn caption_cell(
     id: &'static str,
-    tip: &str,
+    tip: Option<&str>,
     icon: Icon,
     icon_size: f32,
     icon_width: f32,
@@ -35,9 +35,8 @@ fn caption_cell(
     } else {
         theme::black(12.0 / 255.0)
     };
-    div()
+    let cell = div()
         .id(id)
-        .tooltip(tooltip(tip, pal))
         .h_full()
         .w(px(44.0))
         .flex()
@@ -53,7 +52,11 @@ fn caption_cell(
             }
             on_click(ev, window, cx);
         })
-        .child(icons::icon(icon, icon_size, color, icon_width).into_any_element())
+        .child(icons::icon(icon, icon_size, color, icon_width).into_any_element());
+    match tip {
+        Some(tip) => cell.tooltip(tooltip(tip, pal)),
+        None => cell,
+    }
 }
 
 impl App {
@@ -79,7 +82,7 @@ impl App {
             bar = bar.child(
                 caption_cell(
                     "title_back",
-                    t(lang, "back"),
+                    Some(t(lang, "back")),
                     Icon::Back,
                     17.0,
                     1.8,
@@ -124,6 +127,10 @@ impl App {
                 .child(
                     div()
                         .ml(px(9.0))
+                        .h(px(20.0))
+                        .flex()
+                        .items_center()
+                        .line_height(px(20.0))
                         .text_size(px(crate::components::tokens::SUBHEADING_SIZE))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(pal.text)
@@ -136,7 +143,7 @@ impl App {
         bar = bar.child(
             caption_cell(
                 "title_gear",
-                t(lang, "settings"),
+                Some(t(lang, "settings")),
                 Icon::Gear,
                 17.0,
                 1.7,
@@ -163,7 +170,7 @@ impl App {
             .child(
                 caption_cell(
                     "title_min",
-                    t(lang, "minimize"),
+                    None,
                     Icon::WindowMin,
                     10.0,
                     1.2,
@@ -178,7 +185,7 @@ impl App {
             .child(
                 caption_cell(
                     "title_max",
-                    t(lang, "maximize"),
+                    None,
                     Icon::WindowMax,
                     10.0,
                     1.2,
@@ -194,7 +201,7 @@ impl App {
                 let weak = this.clone();
                 caption_cell(
                     "title_close",
-                    t(lang, "close"),
+                    None,
                     Icon::WindowClose,
                     10.0,
                     1.2,
