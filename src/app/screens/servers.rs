@@ -1,8 +1,8 @@
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, Window, div, prelude::*, px,
+    AnyElement, Context, FontWeight, IntoElement, MouseButton, Window, div, prelude::*, px,
 };
 
-use super::super::{App, Screen, ToastKind};
+use super::super::{App, Screen, ServerContextMenu, ToastKind};
 use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::{empty_state, search_field, tile};
 use crate::components::{dropdown, dropdown_width};
@@ -298,61 +298,11 @@ impl App {
                         .child(icons::icon(icon, 14.0, fg, 1.9).into_any_element())
                 };
 
-                let weak_folder = weak.clone();
-                let id_folder = id.clone();
                 const PLAY_SIZE: f32 = 28.0;
-                let folder = button(
-                    eid_n("card_folder", idx),
-                    "",
-                    Some(Icon::Folder),
-                    ButtonVariant::Icon,
-                    ButtonSize::Md,
-                    &pal,
-                    true,
-                )
-                .tooltip(tooltip(t(lang, "open_folder"), &pal))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    let _ = weak_folder.update(cx, |app, cx| {
-                        if let Some(s) = app.servers.iter().find(|s| s.id == id_folder)
-                            && server_ops::open_folder(&s.path).is_err()
-                        {
-                            let msg = t(app.lang, "err_open_folder");
-                            app.push_toast(cx, ToastKind::Error, msg);
-                        }
-                    });
-                });
-
-                let weak_trash = weak.clone();
-                let id_trash = id.clone();
-                let trash = button(
-                    eid_n("card_trash", idx),
-                    "",
-                    Some(Icon::Trash),
-                    ButtonVariant::IconDanger,
-                    ButtonSize::Md,
-                    &pal,
-                    true,
-                )
-                .tooltip(tooltip(t(lang, "delete"), &pal))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    let _ = weak_trash.update(cx, |app, cx| {
-                        app.pending_delete = Some(id_trash.clone());
-                        cx.notify();
-                    });
-                });
-
                 let weak_open = weak.clone();
                 let id_open = id.clone();
-                let reveal_controls = div()
-                    .flex()
-                    .items_center()
-                    .gap(px(tokens::SPACE_1))
-                    .opacity(0.0)
-                    .group_hover("server-card", |s| s.opacity(1.0))
-                    .child(folder)
-                    .child(trash);
+                let weak_menu = weak.clone();
+                let id_menu = id.clone();
 
                 let status_label = match status {
                     ServerStatus::Running => t(lang, "status_running"),
@@ -396,6 +346,23 @@ impl App {
                                 app.detail_tab = 0;
                                 app.screen = Screen::ServerDetail(id_open.clone());
                                 app.open_popup = None;
+                                app.server_context_menu = None;
+                                cx.notify();
+                            });
+                        })
+                        .on_aux_click(move |ev, _, cx| {
+                            if !ev.is_right_click() {
+                                return;
+                            }
+                            let pos = ev.position();
+                            cx.stop_propagation();
+                            let _ = weak_menu.update(cx, |app, cx| {
+                                app.open_popup = None;
+                                app.server_context_menu = Some(ServerContextMenu {
+                                    server_id: id_menu.clone(),
+                                    x: f32::from(pos.x),
+                                    y: f32::from(pos.y),
+                                });
                                 cx.notify();
                             });
                         })
@@ -457,7 +424,6 @@ impl App {
                                 ),
                         )
                         .child(play)
-                        .child(reveal_controls)
                         .child(dot_el)
                         .child(icons::icon(Icon::ChevronRight, 17.0, pal.text_tertiary, 1.7).into_any_element())
                         .into_any_element(),
@@ -489,6 +455,129 @@ impl App {
                     .flex_col()
                     .child(body),
             )
+    }
+
+    pub(crate) fn server_context_menu_layer(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let menu = self.server_context_menu.as_ref()?;
+        if self.screen != Screen::Servers
+            || !self.servers.iter().any(|s| s.id == menu.server_id)
+        {
+            return None;
+        }
+        let pal = self.palette;
+        let lang = self.lang;
+        const MENU_WIDTH: f32 = 176.0;
+        const MENU_ITEM_HEIGHT: f32 = 28.0;
+        const MENU_GAP: f32 = 1.0;
+        let padding = tokens::POPUP_PADDING;
+        let menu_height = padding * 2.0 + MENU_ITEM_HEIGHT * 2.0 + MENU_GAP + 2.0;
+        let viewport = window.viewport_size();
+        let x = menu.x.clamp(0.0, (f32::from(viewport.width) - MENU_WIDTH).max(0.0));
+        let y = menu.y.clamp(0.0, (f32::from(viewport.height) - menu_height).max(0.0));
+
+        let id_folder = menu.server_id.clone();
+        let weak_folder = cx.entity().downgrade();
+        let folder_item = div()
+            .id("server_ctx_folder")
+            .h(px(MENU_ITEM_HEIGHT))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .rounded(px(tokens::RADIUS_MD))
+            .cursor(gpui::CursorStyle::PointingHand)
+            .text_size(px(tokens::CAPTION_SIZE))
+            .text_color(pal.text)
+            .hover(move |s| s.bg(pal.hover))
+            .child(icons::icon(Icon::Folder, 15.0, pal.text_secondary, 1.7).into_any_element())
+            .child(t(lang, "open_folder").to_string())
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let _ = weak_folder.update(cx, |app, cx| {
+                    app.server_context_menu = None;
+                    if let Some(s) = app.servers.iter().find(|s| s.id == id_folder)
+                        && server_ops::open_folder(&s.path).is_err()
+                    {
+                        let msg = t(app.lang, "err_open_folder");
+                        app.push_toast(cx, ToastKind::Error, msg);
+                    }
+                    cx.notify();
+                });
+            });
+
+        let id_delete = menu.server_id.clone();
+        let weak_delete = cx.entity().downgrade();
+        let delete_item = div()
+            .id("server_ctx_delete")
+            .h(px(MENU_ITEM_HEIGHT))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .rounded(px(tokens::RADIUS_MD))
+            .cursor(gpui::CursorStyle::PointingHand)
+            .text_size(px(tokens::CAPTION_SIZE))
+            .text_color(pal.danger)
+            .hover(move |s| s.bg(pal.danger_soft()))
+            .child(icons::icon(Icon::Trash, 15.0, pal.danger, 1.7).into_any_element())
+            .child(t(lang, "delete").to_string())
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let _ = weak_delete.update(cx, |app, cx| {
+                    app.server_context_menu = None;
+                    app.pending_delete = Some(id_delete.clone());
+                    cx.notify();
+                });
+            });
+
+        let panel = div()
+            .id("server_context_menu")
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(MENU_WIDTH))
+            .p(px(padding))
+            .flex()
+            .flex_col()
+            .gap(px(MENU_GAP))
+            .rounded(px(tokens::RADIUS_LG))
+            .bg(pal.popup_bg)
+            .border_1()
+            .border_color(pal.border_strong)
+            .shadow_lg()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+            .child(folder_item)
+            .child(delete_item);
+
+        let weak_left = cx.entity().downgrade();
+        let weak_right = cx.entity().downgrade();
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    let _ = weak_left.update(cx, |app, cx| {
+                        app.server_context_menu = None;
+                        cx.notify();
+                    });
+                })
+                .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                    let _ = weak_right.update(cx, |app, cx| {
+                        app.server_context_menu = None;
+                        cx.notify();
+                    });
+                })
+                .child(panel)
+                .into_any_element(),
+        )
     }
 }
 

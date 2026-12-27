@@ -57,6 +57,12 @@ pub struct Toast {
     pub created: f64,
 }
 
+pub struct ServerContextMenu {
+    pub server_id: String,
+    pub x: f32,
+    pub y: f32,
+}
+
 pub struct App {
     pub config: AppConfig,
     pub servers: Vec<Server>,
@@ -85,6 +91,8 @@ pub struct App {
     pub update_confirm: bool,
     /// Server id awaiting delete confirmation.
     pub pending_delete: Option<String>,
+    /// Server list context menu anchored at the right-click position.
+    pub server_context_menu: Option<ServerContextMenu>,
     /// Mod awaiting delete confirmation.
     pub pending_mod_delete: Option<PendingModDelete>,
     /// Mod update awaiting confirmation before stopping a running server.
@@ -268,6 +276,7 @@ impl App {
             exiting: false,
             update_confirm: false,
             pending_delete: None,
+            server_context_menu: None,
             pending_mod_delete: None,
             pending_mod_update: None,
             renaming: None,
@@ -775,6 +784,7 @@ impl Render for App {
             .child(self.status_bar(cx))
             .children(self.create_modal_layer(window, cx))
             .children(self.toasts_layer(cx))
+            .children(self.server_context_menu_layer(window, cx))
             .children(self.modals_layer(cx))
     }
 }
