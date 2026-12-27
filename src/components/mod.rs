@@ -33,7 +33,7 @@ pub use button::{ButtonSize, ButtonVariant, button};
 pub use card::{TileTone, tile};
 pub use dropdown::{dropdown, dropdown_width};
 pub use empty::empty_state;
-pub use feedback::{progress_bar, spinner};
+pub use feedback::{progress_bar, progress_bar_fluid, spinner};
 pub use input::{input_field, input_field_disabled, search_field, textarea_field};
 pub use layout::{action_row, card_row, footer_bar, group_title, section, setting_row};
 pub use segmented::{Segment, segmented};

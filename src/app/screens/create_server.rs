@@ -8,7 +8,7 @@ use crate::api;
 use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::tokens;
 use crate::components::{
-    dropdown, input_field, input_field_disabled, progress_bar, spinner, toggle,
+    dropdown, input_field, input_field_disabled, progress_bar_fluid, spinner, toggle,
 };
 use crate::events::BgMsg;
 use crate::i18n::t;
@@ -338,24 +338,38 @@ impl App {
         let footer_content: gpui::AnyElement = if let Some((status, percent, _cancel)) = install_view.clone() {
             div()
                 .flex_1()
+                .min_w(px(0.0))
                 .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(tokens::SPACE_2))
-                .child(spinner("create_install", 18.0, &pal))
+                .flex_col()
+                .justify_center()
+                .gap(px(tokens::SPACE_1))
                 .child(
                     div()
-                        .text_size(px(tokens::CAPTION_SIZE))
-                        .text_color(pal.text_secondary)
-                        .child(status),
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(tokens::SPACE_2))
+                        .child(spinner("create_install", 16.0, &pal))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(tokens::CAPTION_SIZE))
+                                .text_color(pal.text_secondary)
+                                .child(status),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(tokens::CAPTION_SIZE))
+                                .text_color(pal.text_secondary)
+                                .child(format!("{:.0}%", percent)),
+                        ),
                 )
-                .child(
-                    div()
-                        .text_size(px(tokens::CAPTION_SIZE))
-                        .text_color(pal.text_secondary)
-                        .child(format!("{:.0}%", percent)),
-                )
-                .child(progress_bar(percent / 100.0, 150.0, &pal))
+                .child(progress_bar_fluid(percent / 100.0, &pal))
                 .into_any_element()
         } else {
             let weak_create = weak.clone();
@@ -477,7 +491,7 @@ impl App {
             .child(
                 div()
                     .w_full()
-                    .h(px(tokens::BUTTON_HEIGHT))
+                    .min_h(px(tokens::BUTTON_HEIGHT))
                     .flex()
                     .items_center()
                     .gap(px(tokens::SPACE_2))

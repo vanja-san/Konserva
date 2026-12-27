@@ -5,26 +5,35 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, Div, ElementId, IntoElement, PathBuilder, Window, canvas,
-    prelude::*, point, px,
+    Animation, AnimationExt as _, DefiniteLength, Div, ElementId, IntoElement, PathBuilder, Window,
+    canvas, prelude::*, point, px, relative,
 };
 
 use crate::theme::Palette;
 
-/// Thin rounded progress bar with a 0..1 fraction.
+/// Thin rounded progress bar with a 0..1 fraction and a fixed width.
 pub fn progress_bar(fraction: f32, width: f32, pal: &Palette) -> Div {
+    progress_bar_with(fraction, px(width).into(), pal)
+}
+
+/// Progress bar that stretches to the available width of its parent.
+pub fn progress_bar_fluid(fraction: f32, pal: &Palette) -> Div {
+    progress_bar_with(fraction, relative(1.0), pal)
+}
+
+fn progress_bar_with(fraction: f32, width: DefiniteLength, pal: &Palette) -> Div {
     let fraction = fraction.clamp(0.0, 1.0);
-    let fill_w = (width * fraction).max(if fraction > 0.0 { 4.0 } else { 0.0 });
     const BAR_HEIGHT: f32 = 5.0;
     gpui::div()
-        .w(px(width))
+        .w(width)
         .h(px(BAR_HEIGHT))
         .rounded(px(BAR_HEIGHT / 2.0))
         .bg(pal.border)
         .when(fraction > 0.0, |bar| {
             bar.child(
                 gpui::div()
-                    .w(px(fill_w))
+                    .w(relative(fraction))
+                    .min_w(px(4.0))
                     .h_full()
                     .rounded(px(BAR_HEIGHT / 2.0))
                     .bg(pal.accent),
