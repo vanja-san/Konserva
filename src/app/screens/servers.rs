@@ -366,16 +366,26 @@ impl App {
                                 cx.notify();
                             });
                         })
+                        // Out of flow so the status stripe does not widen the gap before the icon.
                         .child(
                             div()
-                                .w(px(3.0))
-                                .h(px(18.0))
-                                .rounded(px(2.0))
-                                .bg(if status != ServerStatus::Stopped {
-                                    dot_color
-                                } else {
-                                    gpui::transparent_black()
-                                }),
+                                .absolute()
+                                .left(px(4.0))
+                                .top(px(0.0))
+                                .bottom(px(0.0))
+                                .flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .w(px(3.0))
+                                        .h(px(18.0))
+                                        .rounded(px(2.0))
+                                        .bg(if status != ServerStatus::Stopped {
+                                            dot_color
+                                        } else {
+                                            gpui::transparent_black()
+                                        }),
+                                ),
                         )
                         .child(tile(TileTone::Neutral, Icon::Cube, 36.0, 19.0, &pal))
                         .child(
