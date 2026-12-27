@@ -107,7 +107,7 @@ impl App {
         bar = bar.child(
             div()
                 .id("title_drag")
-                .ml(px(6.0))
+                .ml(px(if with_back { 6.0 } else { 12.0 }))
                 .flex_1()
                 .min_w(px(0.0))
                 .h_full()
