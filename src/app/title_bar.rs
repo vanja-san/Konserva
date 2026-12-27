@@ -69,13 +69,22 @@ impl App {
 
         let mut bar = div()
             .id("konserva_title")
+            .relative()
             .w_full()
             .h(px(theme::TITLE_BAR_HEIGHT))
             .flex()
             .items_center()
             .bg(pal.title_bar)
-            .border_b_1()
-            .border_color(pal.divider);
+            // Drawn out of flow so the 1 px divider does not shrink the centered content box.
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .h(px(1.0))
+                    .bg(pal.divider),
+            );
 
         if with_back {
             let weak = this.clone();
@@ -107,7 +116,7 @@ impl App {
         bar = bar.child(
             div()
                 .id("title_drag")
-                .ml(px(if with_back { 6.0 } else { 12.0 }))
+                .ml(px(5.0))
                 .flex_1()
                 .min_w(px(0.0))
                 .h_full()
