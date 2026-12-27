@@ -79,7 +79,6 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "status_error" => ("Error", "Ошибка"),
         "status_cpu" => ("CPU", "ЦП"),
         "status_memory" => ("Memory", "Память"),
-        "status_java" => ("Java", "Java"),
         "status_update" => ("Update", "Обновить"),
         "status_up_to_date" => ("Up to date", "Актуально"),
         "status_checking" => ("Checking...", "Проверка..."),

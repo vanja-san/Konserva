@@ -35,7 +35,6 @@ pub enum Icon {
     Plug,
     Download,
     Info,
-    Java,
     ArrowUp,
     ToggleAll,
 }
@@ -133,9 +132,6 @@ fn svg_data(icon: Icon) -> &'static [u8] {
         ),
         Icon::Info => stroke!(
             r#"<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>"#
-        ),
-        Icon::Java => stroke!(
-            r#"<path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/>"#
         ),
         Icon::ArrowUp => stroke!(r#"<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>"#),
         Icon::ToggleAll => stroke!(

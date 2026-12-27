@@ -31,13 +31,6 @@ impl App {
                 )
         };
 
-        let java_name = self
-            .config
-            .java_installations
-            .iter()
-            .find(|j| Some(&j.id) == self.config.default_java_id.as_ref())
-            .map(|j| j.name.clone());
-
         let mut right = gpui::div()
             .flex()
             .items_center()
@@ -132,15 +125,6 @@ impl App {
                 format!("{} MB", self.used_memory_mb),
                 t(lang, "status_memory").to_string(),
             ))
-            .when_some(java_name, |bar, name| {
-                bar.child(item(
-                    "status_java_item",
-                    Icon::Java,
-                    pal.text_tertiary,
-                    name,
-                    t(lang, "status_java").to_string(),
-                ))
-            })
             .child(gpui::div().flex_1())
             .child(right)
     }

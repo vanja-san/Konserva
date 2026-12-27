@@ -141,7 +141,7 @@ impl App {
                         .items_center()
                         .line_height(px(20.0))
                         .text_size(px(crate::components::tokens::SUBHEADING_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(gpui::FontWeight::NORMAL)
                         .text_color(pal.text)
                         .child(t(lang, "app_title")),
                 ),
