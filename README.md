@@ -6,8 +6,8 @@
 
 Create, run, and manage local Minecraft servers without editing config files by hand.
 
-[![CI](https://github.com/vanja-san/Konserva.Rust/actions/workflows/ci.yml/badge.svg)](https://github.com/vanja-san/Konserva.Rust/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/vanja-san/Konserva.Rust)](https://github.com/vanja-san/Konserva.Rust/releases/latest)
+[![CI](https://github.com/vanja-san/Konserva/actions/workflows/ci.yml/badge.svg)](https://github.com/vanja-san/Konserva/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/vanja-san/Konserva)](https://github.com/vanja-san/Konserva/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Windows 10+](https://img.shields.io/badge/Platform-Windows%2010%2B-0078D4)
 
@@ -48,7 +48,7 @@ Create, run, and manage local Minecraft servers without editing config files by 
 
 ## Download
 
-Get `konserva-v<version>.exe` from [Releases](https://github.com/vanja-san/Konserva.Rust/releases/latest) and run it. No installer is required.
+Get `konserva-v<version>.exe` from [Releases](https://github.com/vanja-san/Konserva/releases/latest) and run it. No installer is required.
 
 ## Data location
 

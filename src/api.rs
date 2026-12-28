@@ -32,7 +32,7 @@ pub const PAPER_API: &str = "https://fill.papermc.io/v3";
 pub const MODRINTH_API: &str = "https://api.modrinth.com/v2";
 /// Placeholder manifest; replace once the Rust release repository is published.
 pub const UPDATE_VERSION_URL: &str =
-    "https://raw.githubusercontent.com/vanja-san/Konserva.Rust/main/.github/version.json";
+    "https://raw.githubusercontent.com/vanja-san/Konserva/main/.github/version.json";
 
 /// Rejects plain HTTP and loopback/private/link-local hosts (SSRF guard).
 pub fn is_allowed_remote_url(raw: &str) -> bool {

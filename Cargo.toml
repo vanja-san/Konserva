@@ -5,7 +5,7 @@ edition = "2024"
 description = "Konserva - Minecraft Server Manager (pure Rust, portable)"
 authors = ["vanja-san"]
 license = "MIT"
-repository = "https://github.com/vanja-san/Konserva.Rust"
+repository = "https://github.com/vanja-san/Konserva"
 build = "build.rs"
 
 [[bin]]
