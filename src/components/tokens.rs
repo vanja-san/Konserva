@@ -17,7 +17,7 @@ pub const PILL_RADIUS: f32 = 9.0;
 pub const RADIUS_MD: f32 = theme::RADIUS_MD;
 pub const RADIUS_LG: f32 = theme::RADIUS_LG;
 /// Small icon tiles inside list rows.
-pub const TILE_RADIUS: f32 = 8.0;
+pub const TILE_RADIUS: f32 = 10.0;
 
 // ---------- Layout metrics ----------
 pub const PAGE_PADDING_X: f32 = SPACE_3;

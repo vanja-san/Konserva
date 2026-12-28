@@ -56,8 +56,8 @@ const ICON_SEGMENT_W: f32 = 36.0;
 /// row would collapse the fill to the text line and look thin. The track border
 /// is part of the box, so it must be subtracted to keep the inset even.
 const SEGMENT_HEIGHT: f32 = tokens::CONTROL_HEIGHT - 2.0 * (TRACK_PAD + TRACK_BORDER);
-/// Rounded rectangle corners (not a full pill): the track matches the panel
-/// radius and the inner segments keep a concentric inset.
+/// The track uses the control radius; inner segments subtract the inset so
+/// the selected fill stays concentric with the track.
 const TRACK_RADIUS: f32 = tokens::RADIUS_MD;
 const SEGMENT_RADIUS: f32 = TRACK_RADIUS - (TRACK_PAD + TRACK_BORDER);
 

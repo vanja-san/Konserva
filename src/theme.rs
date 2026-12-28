@@ -15,10 +15,11 @@ pub const WINDOW_HEIGHT: f32 = 720.0;
 pub const WINDOW_MIN_WIDTH: f32 = 560.0;
 pub const WINDOW_MIN_HEIGHT: f32 = 520.0;
 
-// Konserva geometry: compact Windows controls (6 px), soft surfaces (10 px).
-pub const RADIUS_SM: f32 = 4.0;
-pub const RADIUS_MD: f32 = 6.0;
-pub const RADIUS_LG: f32 = 10.0;
+// Konserva geometry: one soft scale shared by every surface.
+// Small details 5 px, controls 8 px, panels 12 px; nested corners subtract the inset.
+pub const RADIUS_SM: f32 = 5.0;
+pub const RADIUS_MD: f32 = 8.0;
+pub const RADIUS_LG: f32 = 12.0;
 
 pub const FONT_UI: &str = "Segoe UI Variable Text";
 pub const FONT_MONO: &str = "Consolas";
