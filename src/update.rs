@@ -6,9 +6,10 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -22,10 +23,12 @@ use crate::store;
 use crate::updater::{DOWNLOAD_FILE_NAME, HELPER_ENV, UpdateRequest};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-/// Temporary copy of the app in the system temp folder. A running exe cannot
-/// replace itself, so the app runs a short-lived copy in helper mode and
-/// cleans it up on the next start.
-const TEMP_RUNNER_NAME: &str = "konserva-updater-run.exe";
+/// Prefix for the temporary copy of the app that runs in helper mode. A
+/// running exe cannot replace itself, so the app stages a uniquely named copy
+/// in the system temp folder and cleans stale copies up on the next start.
+const TEMP_RUNNER_PREFIX: &str = "konserva-updater-run-";
+const LEGACY_TEMP_RUNNER_NAME: &str = "konserva-updater-run.exe";
+static HELPER_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AvailableUpdate {
@@ -115,9 +118,12 @@ pub async fn check(client: &reqwest::Client) -> Result<Option<AvailableUpdate>, 
         return Ok(None);
     }
     let required = is_newer_version(APP_VERSION, manifest.min_required_version.trim());
-    let Some(asset) = manifest.downloads.values().find(|a| !a.url.is_empty()) else {
-        log::warn("update", "version manifest has no download");
-        return Ok(None);
+    let Some(asset) = manifest
+        .downloads
+        .values()
+        .find(|a| !a.url.is_empty() && is_valid_sha256(&a.sha256))
+    else {
+        return Err("version manifest has no download with a valid sha256".to_string());
     };
     if !api::is_allowed_remote_url(&asset.url) {
         return Err("update manifest points to a disallowed download URL".to_string());
@@ -142,16 +148,26 @@ pub async fn check(client: &reqwest::Client) -> Result<Option<AvailableUpdate>, 
     }))
 }
 
-/// Removes the temporary updater copy and leftover download from a previous run.
-pub fn cleanup_stale_helper() {
-    let runner = std::env::temp_dir().join(TEMP_RUNNER_NAME);
-    for _ in 0..20 {
-        match fs::remove_file(&runner) {
-            Ok(()) => break,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
-            Err(_) => std::thread::sleep(Duration::from_millis(25)),
+fn cleanup_helpers_in(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let legacy = name.eq_ignore_ascii_case(LEGACY_TEMP_RUNNER_NAME);
+        let staged = name.starts_with(TEMP_RUNNER_PREFIX) && name.ends_with(".exe");
+        if legacy || staged {
+            let _ = fs::remove_file(entry.path());
         }
     }
+}
+
+/// Removes temporary updater copies and a leftover download from previous runs.
+pub fn cleanup_stale_helper() {
+    cleanup_helpers_in(&std::env::temp_dir());
     let root = Paths::get().root();
     let _ = fs::remove_file(root.join(DOWNLOAD_FILE_NAME));
     // Leftovers from older versions that staged updates in `downloads\` or
@@ -160,6 +176,46 @@ pub fn cleanup_stale_helper() {
     let _ = fs::remove_dir_all(downloads.join("KonservaUpdate"));
     let _ = fs::remove_file(downloads.join("konserva-update-helper.exe"));
     let _ = fs::remove_file(root.join("konserva-updater.exe"));
+}
+
+fn unique_helper_path_in(dir: &Path) -> PathBuf {
+    let seq = HELPER_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    dir.join(format!(
+        "{TEMP_RUNNER_PREFIX}{}-{nanos:x}-{seq}.exe",
+        std::process::id()
+    ))
+}
+
+/// Copies this executable into an exclusive, uniquely named temp file.
+fn stage_helper_in(dir: &Path, app_exe: &Path) -> io::Result<PathBuf> {
+    let mut source = File::open(app_exe)?;
+    for _ in 0..16 {
+        let runner = unique_helper_path_in(dir);
+        let mut dest = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&runner)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let result = io::copy(&mut source, &mut dest).and_then(|_| dest.sync_all());
+        if let Err(e) = result {
+            drop(dest);
+            let _ = fs::remove_file(&runner);
+            return Err(e);
+        }
+        return Ok(runner);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate a unique update helper file",
+    ))
 }
 
 /// Downloads the update into the application folder, verifies SHA-256 and
@@ -222,12 +278,13 @@ pub async fn apply<F: FnMut(f32, String)>(
     }
 
     progress(96.0, "update_preparing_helper".to_string());
-    let runner = std::env::temp_dir().join(TEMP_RUNNER_NAME);
-    let _ = fs::remove_file(&runner);
-    if let Err(e) = fs::copy(&app_exe, &runner) {
-        let _ = fs::remove_file(&downloaded);
-        return Err(format!("cannot stage update helper: {e}"));
-    }
+    let runner = match stage_helper_in(&std::env::temp_dir(), &app_exe) {
+        Ok(path) => path,
+        Err(e) => {
+            let _ = fs::remove_file(&downloaded);
+            return Err(format!("cannot stage update helper: {e}"));
+        }
+    };
 
     let request = UpdateRequest {
         downloaded: downloaded.clone(),
@@ -306,6 +363,54 @@ mod tests {
         assert!(!is_valid_sha256(&"a".repeat(63)));
         assert!(!is_valid_sha256(&"g".repeat(64)));
         assert!(!is_valid_sha256(""));
+    }
+
+    #[test]
+    fn cleanup_helpers_removes_only_our_temp_copies() {
+        let dir = std::env::temp_dir().join(format!(
+            "konserva-cleanup-{}-{}",
+            std::process::id(),
+            chrono::Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let staged = dir.join("konserva-updater-run-123-abc.exe");
+        let legacy = dir.join(LEGACY_TEMP_RUNNER_NAME);
+        let other = dir.join("other.exe");
+        fs::write(&staged, b"x").unwrap();
+        fs::write(&legacy, b"x").unwrap();
+        fs::write(&other, b"x").unwrap();
+        cleanup_helpers_in(&dir);
+        assert!(!staged.exists());
+        assert!(!legacy.exists());
+        assert!(other.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stage_helper_creates_unique_private_copies() {
+        let dir = std::env::temp_dir().join(format!(
+            "konserva-stage-{}-{}",
+            std::process::id(),
+            chrono::Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let app_exe = dir.join("app.exe");
+        fs::write(&app_exe, b"MZhelper").unwrap();
+        let first = stage_helper_in(&dir, &app_exe).unwrap();
+        let second = stage_helper_in(&dir, &app_exe).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(fs::read(&first).unwrap(), b"MZhelper");
+        assert_eq!(fs::read(&second).unwrap(), b"MZhelper");
+        assert!(
+            first
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(TEMP_RUNNER_PREFIX)
+        );
+        let _ = fs::remove_file(&first);
+        let _ = fs::remove_file(&second);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

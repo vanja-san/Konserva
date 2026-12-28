@@ -82,13 +82,64 @@ fn run_helper() {
     }
 }
 
+const REPLACE_ATTEMPTS: u32 = 8;
+
 fn replace_executable(request: &UpdateRequest) -> Result<(), String> {
-    if fs::rename(&request.downloaded, &request.app_exe).is_ok() {
-        return Ok(());
+    if !request.downloaded.is_file() {
+        return Err(format!(
+            "update file {} is missing",
+            request.downloaded.display()
+        ));
     }
-    fs::copy(&request.downloaded, &request.app_exe)
-        .map(|_| ())
-        .map_err(|e| format!("cannot replace {}: {e}", request.app_exe.display()))
+    let mut last_err = None;
+    for attempt in 0..REPLACE_ATTEMPTS {
+        match fs::rename(&request.downloaded, &request.app_exe) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                if attempt + 1 < REPLACE_ATTEMPTS {
+                    let delay = 100 * (attempt + 1).min(5) as u64;
+                    std::thread::sleep(Duration::from_millis(delay));
+                }
+            }
+        }
+    }
+    let rename_err = last_err
+        .map(|e| e.to_string())
+        .unwrap_or_else(|| "rename failed".to_string());
+
+    if !request.app_exe.is_file() {
+        return Err(format!(
+            "cannot replace {}: {rename_err}",
+            request.app_exe.display()
+        ));
+    }
+
+    let mut backup = request.app_exe.as_os_str().to_os_string();
+    backup.push(".konserva-old");
+    let backup = PathBuf::from(backup);
+    let _ = fs::remove_file(&backup);
+    fs::rename(&request.app_exe, &backup)
+        .map_err(|e| format!("cannot move {} aside: {e}", request.app_exe.display()))?;
+
+    let installed = fs::rename(&request.downloaded, &request.app_exe)
+        .or_else(|_| fs::copy(&request.downloaded, &request.app_exe).map(|_| ()));
+    match installed {
+        Ok(()) => {
+            let _ = fs::remove_file(&backup);
+            Ok(())
+        }
+        Err(e) => {
+            let _ = fs::remove_file(&request.app_exe);
+            match fs::rename(&backup, &request.app_exe) {
+                Ok(()) => Err(format!("cannot install update: {e}")),
+                Err(restore_err) => Err(format!(
+                    "cannot install update: {e}; restoring the previous executable failed: {restore_err} (backup at {})",
+                    backup.display()
+                )),
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -188,22 +239,40 @@ fn read_request() -> Option<UpdateRequest> {
     });
     let text = rx.recv_timeout(Duration::from_secs(3)).ok()?;
     let request: UpdateRequest = serde_json::from_str(text.trim()).ok()?;
+    validate_request(request)
+}
+
+fn file_name_eq(path: &Path, name: &str) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case(name))
+}
+
+fn validate_request(request: UpdateRequest) -> Option<UpdateRequest> {
     let app_dir = fs::canonicalize(&request.app_dir).ok()?;
     let downloaded = fs::canonicalize(&request.downloaded).ok()?;
     let app_exe = fs::canonicalize(&request.app_exe).ok()?;
+    if !downloaded.is_file() || !app_exe.is_file() {
+        return None;
+    }
     if downloaded.parent() != Some(app_dir.as_path())
         || app_exe.parent() != Some(app_dir.as_path())
-        || !app_exe
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.eq_ignore_ascii_case("konserva.exe"))
+        || !file_name_eq(&downloaded, DOWNLOAD_FILE_NAME)
+        || !file_name_eq(&app_exe, "konserva.exe")
     {
         return None;
     }
+    let mut magic = [0u8; 2];
+    fs::File::open(&downloaded)
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .ok()?;
+    if &magic != b"MZ" {
+        return None;
+    }
     Some(UpdateRequest {
-        downloaded: request.downloaded,
-        app_dir: request.app_dir,
-        app_exe: request.app_exe,
+        downloaded,
+        app_dir,
+        app_exe,
     })
 }
 
@@ -242,6 +311,66 @@ mod tests {
             b"MZnew-exe"
         );
         assert_eq!(fs::read(app_dir.join("konserva.json")).unwrap(), b"keep");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn request_validation_checks_names_location_and_exe_magic() {
+        let base = temp_dir("validate");
+        let app_dir = base.join("app");
+        fs::create_dir_all(&app_dir).unwrap();
+        fs::write(app_dir.join("konserva.exe"), b"MZold").unwrap();
+        let downloaded = app_dir.join(DOWNLOAD_FILE_NAME);
+        fs::write(&downloaded, b"MZnew-exe").unwrap();
+
+        let valid = validate_request(UpdateRequest {
+            downloaded: downloaded.clone(),
+            app_dir: app_dir.clone(),
+            app_exe: app_dir.join("konserva.exe"),
+        });
+        assert!(valid.is_some());
+
+        fs::write(app_dir.join("other.update"), b"MZnew-exe").unwrap();
+        let wrong_name = validate_request(UpdateRequest {
+            downloaded: app_dir.join("other.update"),
+            app_dir: app_dir.clone(),
+            app_exe: app_dir.join("konserva.exe"),
+        });
+        assert!(wrong_name.is_none());
+
+        fs::write(&downloaded, b"not-an-exe").unwrap();
+        let wrong_magic = validate_request(UpdateRequest {
+            downloaded: downloaded.clone(),
+            app_dir: app_dir.clone(),
+            app_exe: app_dir.join("konserva.exe"),
+        });
+        assert!(wrong_magic.is_none());
+
+        fs::write(&downloaded, b"MZnew-exe").unwrap();
+        let outside = base.join("outside.update");
+        fs::write(&outside, b"MZnew-exe").unwrap();
+        let escaped = validate_request(UpdateRequest {
+            downloaded: outside,
+            app_dir: app_dir.clone(),
+            app_exe: app_dir.join("konserva.exe"),
+        });
+        assert!(escaped.is_none());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn missing_update_keeps_existing_executable() {
+        let base = temp_dir("missing");
+        let app_dir = base.join("app");
+        fs::create_dir_all(&app_dir).unwrap();
+        fs::write(app_dir.join("konserva.exe"), b"old").unwrap();
+        let request = UpdateRequest {
+            downloaded: app_dir.join(DOWNLOAD_FILE_NAME),
+            app_dir: app_dir.clone(),
+            app_exe: app_dir.join("konserva.exe"),
+        };
+        assert!(replace_executable(&request).is_err());
+        assert_eq!(fs::read(app_dir.join("konserva.exe")).unwrap(), b"old");
         let _ = fs::remove_dir_all(&base);
     }
 }
