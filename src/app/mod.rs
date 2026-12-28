@@ -14,7 +14,7 @@ use gpui::{
     ScrollHandle, Subscription, Window, div, prelude::*, px,
 };
 use gpui_base::input::{InputState, TextareaState};
-use sysinfo::System;
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use crate::i18n::{Lang, t};
 use crate::model::{AppConfig, Server, ThemeMode};
@@ -120,8 +120,8 @@ pub struct App {
     pub(super) icon_applied: bool,
     pub(super) tray_key: Option<(usize, usize, Lang, crate::model::MinimizeToTrayMode)>,
     system: Option<System>,
-    cpu_usage: f32,
-    used_memory_mb: u64,
+    servers_cpu_usage: f32,
+    servers_memory_mb: u64,
     last_sys_refresh: f64,
     started: Instant,
     /// Ask the next frame to close the window.
@@ -156,16 +156,7 @@ impl App {
         }
         theme::sync_base_theme(cx, &palette);
 
-        let mut system = System::new().ok();
-        if let Some(sys) = system.as_mut() {
-            sys.refresh_memory();
-            sys.refresh_cpu_usage();
-        }
-        let used_memory_mb = system
-            .as_ref()
-            .map(|s| s.used_memory() / (1024 * 1024))
-            .unwrap_or(0);
-        let cpu_usage = system.as_ref().map(|s| s.global_cpu_usage()).unwrap_or(0.0);
+        let system = System::new().ok();
         let create_form = CreateForm::new(&config, &servers);
         let settings_ui = SettingsUi::new(&config);
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -300,8 +291,8 @@ impl App {
             icon_applied: false,
             tray_key: None,
             system,
-            cpu_usage,
-            used_memory_mb,
+            servers_cpu_usage: 0.0,
+            servers_memory_mb: 0,
             last_sys_refresh: 0.0,
             started: Instant::now(),
             want_close: false,
@@ -420,24 +411,47 @@ impl App {
         }
     }
 
-    /// Refreshes CPU/RAM once per second; returns true when the values changed.
+    /// Refreshes CPU/RAM of the running server processes once per second.
     fn refresh_system(&mut self) -> bool {
         let now = self.now();
         if now - self.last_sys_refresh < 1.0 {
             return false;
         }
         self.last_sys_refresh = now;
+        let pids: Vec<Pid> = self
+            .processes
+            .active_pids()
+            .into_iter()
+            .map(Pid::from_u32)
+            .collect();
         let (cpu, mem) = match self.system.as_mut() {
             Some(sys) => {
-                sys.refresh_cpu_usage();
-                sys.refresh_memory();
-                (sys.global_cpu_usage(), sys.used_memory() / (1024 * 1024))
+                let mut cpu = 0.0f32;
+                let mut mem = 0u64;
+                if !pids.is_empty() {
+                    sys.refresh_processes_specifics(
+                        ProcessesToUpdate::Some(&pids),
+                        true,
+                        ProcessRefreshKind::nothing().with_cpu().with_memory(),
+                    );
+                    let cores = sys.cpus().len().max(1) as f32;
+                    for pid in &pids {
+                        if let Some(process) = sys.process(*pid) {
+                            cpu += process.cpu_usage();
+                            mem += process.memory();
+                        }
+                    }
+                    // sysinfo reports process CPU as a share of one core.
+                    cpu = (cpu / cores).clamp(0.0, 100.0);
+                }
+                (cpu, mem / (1024 * 1024))
             }
             None => return false,
         };
-        let changed = (cpu - self.cpu_usage).abs() >= 0.1 || mem != self.used_memory_mb;
-        self.cpu_usage = cpu;
-        self.used_memory_mb = mem;
+        let changed =
+            (cpu - self.servers_cpu_usage).abs() >= 0.1 || mem != self.servers_memory_mb;
+        self.servers_cpu_usage = cpu;
+        self.servers_memory_mb = mem;
         changed
     }
 

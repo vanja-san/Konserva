@@ -237,6 +237,11 @@ impl ProcessManager {
             .count()
     }
 
+    /// PIDs of server processes that have been spawned and not yet reported exited.
+    pub fn active_pids(&self) -> Vec<u32> {
+        self.runtimes.values().filter_map(|r| r.pid).collect()
+    }
+
     pub fn lines(&self, id: &str) -> Vec<ConsoleLine> {
         self.runtimes
             .get(id)

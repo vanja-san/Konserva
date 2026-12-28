@@ -115,14 +115,14 @@ impl App {
                 "status_cpu_item",
                 Icon::Cpu,
                 pal.text_tertiary,
-                format!("{:.0}%", self.cpu_usage),
+                format!("{:.0}%", self.servers_cpu_usage),
                 t(lang, "status_cpu").to_string(),
             ))
             .child(item(
                 "status_memory_item",
                 Icon::Memory,
                 pal.text_tertiary,
-                format!("{} MB", self.used_memory_mb),
+                format!("{} MB", self.servers_memory_mb),
                 t(lang, "status_memory").to_string(),
             ))
             .child(gpui::div().flex_1())
