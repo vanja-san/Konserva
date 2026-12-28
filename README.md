@@ -2,7 +2,7 @@
 
 # Konserva
 
-**A portable Minecraft server manager for Windows, written in pure Rust with a native GPUI interface.**
+**A portable Minecraft server manager for Windows.**
 
 Create, run, and manage local Minecraft servers without editing config files by hand.
 
@@ -16,10 +16,6 @@ Create, run, and manage local Minecraft servers without editing config files by 
 <!-- Screenshots: place the image files in docs/screenshots/ and remove the comments. -->
 
 <div align="center">
-
-<!--
-<img src="docs/screenshots/servers.png" alt="Servers screen" width="800">
--->
 
 <!-- Uncomment after adding screenshots:
 | Servers | Server console |
@@ -49,27 +45,10 @@ Create, run, and manage local Minecraft servers without editing config files by 
 
 - Windows 10 or newer (x64)
 - Java runtime for the selected Minecraft version: Java 8 for 1.16 and older, 16 for 1.17, 17 for 1.18–1.20.4, 21 for 1.20.5 and newer, 25+ for recent releases
-- To build from source: Rust stable (edition 2024) with the MSVC toolchain
 
 ## Download
 
 Get `Konserva-v<version>.exe` from [Releases](https://github.com/vanja-san/Konserva.Rust/releases/latest) and run it. No installer is required.
-
-## Build
-
-```powershell
-cargo build --release
-```
-
-The executable is written to `target\release\Konserva.exe`.
-
-Run checks and tests:
-
-```powershell
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-```
 
 ## Data location
 
@@ -82,6 +61,11 @@ All application data lives in the same folder as `Konserva.exe`:
 | `downloads\` | Downloaded installers and server files |
 | `logs\` | Application logs |
 | `cache\` | Version and mod metadata cache |
+
+## Built with
+
+- [Rust](https://www.rust-lang.org/) (edition 2024)
+- [GPUI](https://www.gpui.rs/) with gpui-base components
 
 ## License
 
