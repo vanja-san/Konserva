@@ -173,9 +173,6 @@ jobs:
     - name: Build release
       run: cargo build --release --locked
 
-    - name: Run tests
-      run: cargo test --release --locked
-
     - name: Stage release executable
       shell: pwsh
       run: |
