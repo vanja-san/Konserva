@@ -1,6 +1,7 @@
 //! Application self-update: checks `version.json`, verifies SHA-256, downloads
-//! the new build into the application folder and starts `konserva-updater.exe`.
-//! The updater replaces the files and restarts the app after it exits.
+//! the new build into the application folder and starts a temporary copy of
+//! this executable in helper mode. The helper replaces the exe and restarts
+//! the app after it exits.
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -18,12 +19,12 @@ use crate::model::{APP_VERSION, UpdateAsset};
 use crate::mods::service::to_hex;
 use crate::paths::Paths;
 use crate::store;
-use crate::updater::{DOWNLOAD_FILE_NAME, UPDATER_EXE_NAME, UpdateRequest};
+use crate::updater::{DOWNLOAD_FILE_NAME, HELPER_ENV, UpdateRequest};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-/// Temporary copy of the updater in the system temp folder. The updater cannot
-/// replace itself while it runs from the application folder, so the app runs
-/// a short-lived copy and cleans it up on the next start.
+/// Temporary copy of the app in the system temp folder. A running exe cannot
+/// replace itself, so the app runs a short-lived copy in helper mode and
+/// cleans it up on the next start.
 const TEMP_RUNNER_NAME: &str = "konserva-updater-run.exe";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -153,10 +154,12 @@ pub fn cleanup_stale_helper() {
     }
     let root = Paths::get().root();
     let _ = fs::remove_file(root.join(DOWNLOAD_FILE_NAME));
-    // Leftovers from older versions that staged updates in `downloads\`.
+    // Leftovers from older versions that staged updates in `downloads\` or
+    // shipped a separate updater executable.
     let downloads = Paths::get().downloads_dir();
     let _ = fs::remove_dir_all(downloads.join("KonservaUpdate"));
     let _ = fs::remove_file(downloads.join("konserva-update-helper.exe"));
+    let _ = fs::remove_file(root.join("konserva-updater.exe"));
 }
 
 /// Downloads the update into the application folder, verifies SHA-256 and
@@ -176,7 +179,6 @@ pub async fn apply<F: FnMut(f32, String)>(
     let downloaded = app_dir.join(DOWNLOAD_FILE_NAME);
     let app_exe =
         std::env::current_exe().map_err(|e| format!("cannot locate current executable: {e}"))?;
-    let updater = app_dir.join(UPDATER_EXE_NAME);
 
     progress(5.0, "update_preparing".to_string());
     if downloaded.exists() {
@@ -219,17 +221,10 @@ pub async fn apply<F: FnMut(f32, String)>(
         return Err("update SHA-256 mismatch".to_string());
     }
 
-    if !updater.is_file() {
-        let _ = fs::remove_file(&downloaded);
-        return Err(format!(
-            "{UPDATER_EXE_NAME} is missing next to the application; restore it from the release archive to enable updates"
-        ));
-    }
-
     progress(96.0, "update_preparing_helper".to_string());
     let runner = std::env::temp_dir().join(TEMP_RUNNER_NAME);
     let _ = fs::remove_file(&runner);
-    if let Err(e) = fs::copy(&updater, &runner) {
+    if let Err(e) = fs::copy(&app_exe, &runner) {
         let _ = fs::remove_file(&downloaded);
         return Err(format!("cannot stage update helper: {e}"));
     }
@@ -250,7 +245,8 @@ pub async fn apply<F: FnMut(f32, String)>(
 
     progress(100.0, "update_launching_helper".to_string());
     let mut cmd = Command::new(&runner);
-    cmd.current_dir(&app_dir)
+    cmd.env(HELPER_ENV, "1")
+        .current_dir(&app_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -318,7 +314,7 @@ mod tests {
             "latestVersion": "1.21.0",
             "minRequiredVersion": "1.5.0",
             "downloads": {
-                "zip": {"url": "https://example.invalid/konserva-v1.21.0.zip", "sha256": "abc"}
+                "exe": {"url": "https://example.invalid/konserva-v1.21.0.exe", "sha256": "abc"}
             },
             "changelogUrl": "https://example.invalid/log"
         }"#;
@@ -326,8 +322,8 @@ mod tests {
         assert_eq!(manifest.latest_version, "1.21.0");
         assert_eq!(manifest.min_required_version, "1.5.0");
         assert_eq!(
-            manifest.downloads["zip"].url,
-            "https://example.invalid/konserva-v1.21.0.zip"
+            manifest.downloads["exe"].url,
+            "https://example.invalid/konserva-v1.21.0.exe"
         );
         assert_eq!(manifest.changelog_url, "https://example.invalid/log");
         assert!(is_newer_version(

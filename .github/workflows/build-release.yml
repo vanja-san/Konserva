@@ -143,9 +143,7 @@ jobs:
 
         [void]$sb.AppendLine("## 📦 Download")
         [void]$sb.AppendLine()
-        [void]$sb.AppendLine("- ``konserva-v$version.zip`` - portable Windows x64 build (``konserva.exe`` and ``konserva-updater.exe``), no installer or runtime required.")
-        [void]$sb.AppendLine()
-        [void]$sb.AppendLine("Extract the archive and run ``konserva.exe``. Keep ``konserva-updater.exe`` next to it for self-updates.")
+        [void]$sb.AppendLine("- ``konserva-v$version.exe`` - portable Windows x64 executable, no installer or runtime required.")
         [void]$sb.AppendLine()
 
         if ($previousTag) {
@@ -172,28 +170,21 @@ jobs:
     - name: Build release
       run: cargo build --release --locked
 
-    - name: Stage release package
+    - name: Stage release executable
       shell: pwsh
       run: |
         $version = $env:RELEASE_VERSION
-        $files = @("target/release/konserva.exe", "target/release/konserva-updater.exe")
-        foreach ($file in $files) {
-          if (-not (Test-Path $file)) { throw "Missing release file: $file" }
-        }
-        $stage = "stage"
-        if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-        New-Item -ItemType Directory -Path $stage | Out-Null
-        Copy-Item -Path $files -Destination $stage -Force
-        $assetName = "konserva-v$version.zip"
-        Compress-Archive -Path "$stage\*" -DestinationPath $assetName -Force
-        Remove-Item -Recurse -Force $stage
+        $source = "target/release/konserva.exe"
+        if (-not (Test-Path $source)) { throw "Missing release executable: $source" }
+        $assetName = "konserva-v$version.exe"
+        Copy-Item -Path $source -Destination $assetName -Force
         Write-Host "Staged $assetName ($((Get-Item $assetName).Length) bytes)"
 
     - name: Upload release artifact
       uses: actions/upload-artifact@v6
       with:
-        name: konserva-v${{ env.RELEASE_VERSION }}-zip
-        path: konserva-v${{ env.RELEASE_VERSION }}.zip
+        name: konserva-v${{ env.RELEASE_VERSION }}-exe
+        path: konserva-v${{ env.RELEASE_VERSION }}.exe
         retention-days: 30
 
     - name: Create GitHub Release
@@ -205,7 +196,7 @@ jobs:
         body_path: CHANGELOG_RELEASE.md
         draft: false
         prerelease: false
-        files: konserva-v${{ env.RELEASE_VERSION }}.zip
+        files: konserva-v${{ env.RELEASE_VERSION }}.exe
         token: ${{ secrets.GITHUB_TOKEN }}
 
     - name: Update version manifest with real hash
@@ -214,7 +205,7 @@ jobs:
       run: |
         $version = $env:RELEASE_VERSION
         $repo = $env:GITHUB_REPOSITORY
-        $assetName = "konserva-v$version.zip"
+        $assetName = "konserva-v$version.exe"
         $file = Get-Item $assetName
         $hash = (Get-FileHash $assetName -Algorithm SHA256).Hash.ToLowerInvariant()
         $manifestPath = ".github/version.json"
@@ -223,7 +214,7 @@ jobs:
           latestVersion      = $version
           minRequiredVersion = "0.0.1"
           downloads          = [ordered]@{
-            zip = [ordered]@{
+            exe = [ordered]@{
               url       = "https://github.com/$repo/releases/download/v$version/$assetName"
               sizeBytes = $file.Length
               assetName = $assetName

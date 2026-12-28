@@ -30,6 +30,9 @@ use gpui_platform::application;
 use paths::Paths;
 
 fn main() {
+    if updater::run_if_requested() {
+        return;
+    }
     let paths = Paths::init();
     if let Err(e) = paths.ensure_dirs() {
         eprintln!("failed to create data directories: {e}");
