@@ -82,8 +82,8 @@ if "%DO_RELEASE%"=="1" (
 
 echo.
 echo %GREEN%%BOLD%Build completed successfully.%RESET%
-if "%DO_DEBUG%"=="1" echo   %GREEN%Debug:%RESET%   %CYAN%target\debug\Konserva.exe%RESET%
-if "%DO_RELEASE%"=="1" echo   %GREEN%Release:%RESET% %CYAN%target\release\Konserva.exe%RESET%
+if "%DO_DEBUG%"=="1" echo   %GREEN%Debug:%RESET%   %CYAN%target\debug\konserva.exe%RESET%
+if "%DO_RELEASE%"=="1" echo   %GREEN%Release:%RESET% %CYAN%target\release\konserva.exe%RESET%
 popd
 echo.
 echo %GRAY%Closing in 5 seconds ^(press any key to close now^)...%RESET%
@@ -101,7 +101,7 @@ if errorlevel 1 (
     echo %YELLOW%WARNING: %~1 contents removed, but the empty folder itself is in use.%RESET%
     exit /b 0
 )
-echo %RED%ERROR: could not fully remove %~1 ^(close Konserva.exe or any terminal/explorer inside it^)%RESET%
+echo %RED%ERROR: could not fully remove %~1 ^(close konserva.exe or any terminal/explorer inside it^)%RESET%
 exit /b 1
 
 :failed

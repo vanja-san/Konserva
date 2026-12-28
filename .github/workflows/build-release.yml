@@ -143,7 +143,7 @@ jobs:
 
         [void]$sb.AppendLine("## 📦 Download")
         [void]$sb.AppendLine()
-        [void]$sb.AppendLine("- ``Konserva-v$version.exe`` - portable Windows x64 executable, no installer or runtime required.")
+        [void]$sb.AppendLine("- ``konserva-v$version.exe`` - portable Windows x64 executable, no installer or runtime required.")
         [void]$sb.AppendLine()
 
         if ($previousTag) {
@@ -174,17 +174,17 @@ jobs:
       shell: pwsh
       run: |
         $version = $env:RELEASE_VERSION
-        $source = "target/release/Konserva.exe"
+        $source = "target/release/konserva.exe"
         if (-not (Test-Path $source)) { throw "Missing release executable: $source" }
-        $assetName = "Konserva-v$version.exe"
+        $assetName = "konserva-v$version.exe"
         Copy-Item -Path $source -Destination $assetName -Force
         Write-Host "Staged $assetName ($((Get-Item $assetName).Length) bytes)"
 
     - name: Upload release artifact
       uses: actions/upload-artifact@v6
       with:
-        name: Konserva-v${{ env.RELEASE_VERSION }}-exe
-        path: Konserva-v${{ env.RELEASE_VERSION }}.exe
+        name: konserva-v${{ env.RELEASE_VERSION }}-exe
+        path: konserva-v${{ env.RELEASE_VERSION }}.exe
         retention-days: 30
 
     - name: Create GitHub Release
@@ -196,7 +196,7 @@ jobs:
         body_path: CHANGELOG_RELEASE.md
         draft: false
         prerelease: false
-        files: Konserva-v${{ env.RELEASE_VERSION }}.exe
+        files: konserva-v${{ env.RELEASE_VERSION }}.exe
         token: ${{ secrets.GITHUB_TOKEN }}
 
     - name: Update version manifest with real hash
@@ -205,7 +205,7 @@ jobs:
       run: |
         $version = $env:RELEASE_VERSION
         $repo = $env:GITHUB_REPOSITORY
-        $assetName = "Konserva-v$version.exe"
+        $assetName = "konserva-v$version.exe"
         $file = Get-Item $assetName
         $hash = (Get-FileHash $assetName -Algorithm SHA256).Hash.ToLowerInvariant()
         $manifestPath = ".github/version.json"

@@ -22,7 +22,7 @@ use crate::store;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const HELPER_FLAG: &str = "--apply-update";
-const HELPER_EXE_NAME: &str = "KonservaUpdateHelper.exe";
+const HELPER_EXE_NAME: &str = "konserva-update-helper.exe";
 const SKIP_DIRS: [&str; 5] = ["servers", "logs", "downloads", "cache", "i18n"];
 const SKIP_FILES: [&str; 3] = ["konserva.json", "config.json", "servers.json"];
 
@@ -406,7 +406,7 @@ pub async fn apply<F: FnMut(f32, String)>(
         std::env::current_exe().map_err(|e| format!("cannot locate current executable: {e}"))?;
     let exe_name = app_exe
         .file_name()
-        .unwrap_or_else(|| OsStr::new("Konserva.exe"));
+        .unwrap_or_else(|| OsStr::new("konserva.exe"));
     if let Err(e) = extract_update(&zip_path, &extracted, exe_name) {
         let _ = fs::remove_dir_all(&temp_dir);
         return Err(e);
@@ -494,7 +494,7 @@ mod tests {
         assert!(!is_skipped_top_dir("mods"));
         assert!(is_skipped_top_file("Konserva.json"));
         assert!(is_skipped_top_file("servers.json"));
-        assert!(!is_skipped_top_file("Konserva.exe"));
+        assert!(!is_skipped_top_file("konserva.exe"));
     }
 
     #[test]
@@ -509,13 +509,13 @@ mod tests {
         fs::create_dir_all(extracted.join("mods")).unwrap();
         fs::create_dir_all(extracted.join("servers")).unwrap();
         fs::create_dir_all(&app_dir).unwrap();
-        fs::write(extracted.join("Konserva.exe"), b"new").unwrap();
+        fs::write(extracted.join("konserva.exe"), b"new").unwrap();
         fs::write(extracted.join("mods/lib.jar"), b"lib").unwrap();
         fs::write(extracted.join("servers/evil.json"), b"evil").unwrap();
         fs::write(extracted.join("konserva.json"), b"evil").unwrap();
         fs::write(app_dir.join("konserva.json"), b"keep").unwrap();
         apply_update_files(&extracted, &app_dir).unwrap();
-        assert_eq!(fs::read(app_dir.join("Konserva.exe")).unwrap(), b"new");
+        assert_eq!(fs::read(app_dir.join("konserva.exe")).unwrap(), b"new");
         assert_eq!(fs::read(app_dir.join("mods/lib.jar")).unwrap(), b"lib");
         assert_eq!(fs::read(app_dir.join("konserva.json")).unwrap(), b"keep");
         assert!(!app_dir.join("servers/evil.json").exists());
@@ -533,8 +533,8 @@ mod tests {
         let dest = base.join("extracted");
         fs::create_dir_all(&base).unwrap();
         fs::write(&archive, b"MZnew-exe").unwrap();
-        extract_update(&archive, &dest, OsStr::new("Konserva.exe")).unwrap();
-        assert_eq!(fs::read(dest.join("Konserva.exe")).unwrap(), b"MZnew-exe");
+        extract_update(&archive, &dest, OsStr::new("konserva.exe")).unwrap();
+        assert_eq!(fs::read(dest.join("konserva.exe")).unwrap(), b"MZnew-exe");
         let _ = fs::remove_dir_all(&base);
     }
 

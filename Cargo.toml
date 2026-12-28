@@ -9,7 +9,7 @@ repository = "https://github.com/vanja-san/Konserva.Rust"
 build = "build.rs"
 
 [[bin]]
-name = "Konserva"
+name = "konserva"
 path = "src/main.rs"
 
 [dependencies]

@@ -48,11 +48,11 @@ Create, run, and manage local Minecraft servers without editing config files by 
 
 ## Download
 
-Get `Konserva-v<version>.exe` from [Releases](https://github.com/vanja-san/Konserva.Rust/releases/latest) and run it. No installer is required.
+Get `konserva-v<version>.exe` from [Releases](https://github.com/vanja-san/Konserva.Rust/releases/latest) and run it. No installer is required.
 
 ## Data location
 
-All application data lives in the same folder as `Konserva.exe`:
+All application data lives in the same folder as `konserva.exe`:
 
 | Path | Contents |
 | --- | --- |
