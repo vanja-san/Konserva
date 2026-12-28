@@ -779,7 +779,7 @@ impl Render for App {
             .text_color(pal.text)
             .flex()
             .flex_col()
-            .child(self.title_bar(cx))
+            .child(self.title_bar(window, cx))
             .child(div().flex_1().min_h(px(0.0)).flex().flex_col().child(screens))
             .child(self.status_bar(cx))
             .children(self.create_modal_layer(window, cx))

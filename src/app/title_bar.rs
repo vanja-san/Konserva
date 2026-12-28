@@ -8,13 +8,17 @@ use crate::i18n::t;
 use crate::icons::{self, Icon};
 use crate::theme;
 
+enum CaptionGlyph {
+    Vector(Icon, f32),
+    Window(icons::CaptionIcon),
+}
+
 #[allow(clippy::too_many_arguments)]
 fn caption_cell(
     id: &'static str,
     tip: Option<&str>,
-    icon: Icon,
+    glyph: CaptionGlyph,
     icon_size: f32,
-    icon_width: f32,
     color: gpui::Hsla,
     pal: &theme::Palette,
     close: bool,
@@ -35,8 +39,24 @@ fn caption_cell(
     } else {
         theme::black(12.0 / 255.0)
     };
+    let glyph: gpui::AnyElement = match glyph {
+        CaptionGlyph::Vector(icon, width) => {
+            icons::icon(icon, icon_size, color, width).into_any_element()
+        }
+        CaptionGlyph::Window(icon) => {
+            let glyph = icons::caption(icon, icon_size, color);
+            if close {
+                glyph
+                    .group_hover(id, move |s| s.text_color(theme::c(0xFFFFFF)))
+                    .into_any_element()
+            } else {
+                glyph.into_any_element()
+            }
+        }
+    };
     let cell = div()
         .id(id)
+        .group(id)
         .h_full()
         .w(px(44.0))
         .flex()
@@ -52,7 +72,7 @@ fn caption_cell(
             }
             on_click(ev, window, cx);
         })
-        .child(icons::icon(icon, icon_size, color, icon_width).into_any_element());
+        .child(glyph);
     match tip {
         Some(tip) => cell.tooltip(tooltip(tip, pal)),
         None => cell,
@@ -60,12 +80,17 @@ fn caption_cell(
 }
 
 impl App {
-    pub(super) fn title_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn title_bar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let pal = self.palette;
         let lang = self.lang;
         let this = cx.entity().downgrade();
         let is_settings = self.screen == Screen::Settings;
         let with_back = self.screen != Screen::Servers;
+        let maximized = window.is_maximized();
 
         let mut bar = div()
             .id("konserva_title")
@@ -92,9 +117,8 @@ impl App {
                 caption_cell(
                     "title_back",
                     Some(t(lang, "back")),
-                    Icon::Back,
+                    CaptionGlyph::Vector(Icon::Back, 1.8),
                     17.0,
-                    1.8,
                     pal.text,
                     &pal,
                     false,
@@ -153,9 +177,8 @@ impl App {
             caption_cell(
                 "title_gear",
                 Some(t(lang, "settings")),
-                Icon::Gear,
+                CaptionGlyph::Vector(Icon::Gear, 1.7),
                 17.0,
-                1.7,
                 if is_settings { pal.accent } else { pal.text },
                 &pal,
                 false,
@@ -176,9 +199,8 @@ impl App {
                 caption_cell(
                     "title_min",
                     None,
-                    Icon::WindowMin,
+                    CaptionGlyph::Window(icons::CaptionIcon::Minimize),
                     10.0,
-                    1.2,
                     pal.text,
                     &pal,
                     false,
@@ -187,29 +209,35 @@ impl App {
                 )
                 .window_control_area(WindowControlArea::Min),
             )
-            .child(
+            .child({
+                let weak = this.clone();
                 caption_cell(
                     "title_max",
                     None,
-                    Icon::WindowMax,
+                    CaptionGlyph::Window(if maximized {
+                        icons::CaptionIcon::Restore
+                    } else {
+                        icons::CaptionIcon::Maximize
+                    }),
                     10.0,
-                    1.2,
                     pal.text,
                     &pal,
                     false,
                     None,
-                    |_, window, _| window.zoom_window(),
+                    move |_, window, cx| {
+                        window.zoom_window();
+                        let _ = weak.update(cx, |_, cx| cx.notify());
+                    },
                 )
-                .window_control_area(WindowControlArea::Max),
-            )
+                .window_control_area(WindowControlArea::Max)
+            })
             .child({
                 let weak = this.clone();
                 caption_cell(
                     "title_close",
                     None,
-                    Icon::WindowClose,
+                    CaptionGlyph::Window(icons::CaptionIcon::Close),
                     10.0,
-                    1.2,
                     pal.text,
                     &pal,
                     true,

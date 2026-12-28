@@ -416,39 +416,49 @@ fn contrast(a: (u8, u8, u8), b: (u8, u8, u8)) -> f32 {
     (hi + 0.05) / (lo + 0.05)
 }
 
-/// True when the DWM SystemBackdrop API (Windows 11 22H2, build 22621+) exists.
-pub fn mica_supported() -> bool {
+/// Windows build number from the registry, cached for the process lifetime.
+pub fn windows_build() -> Option<u32> {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::Registry::{
             HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY, RegGetValueW,
         };
-        let subkey: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\0"
-            .encode_utf16()
-            .collect();
-        let value: Vec<u16> = "CurrentBuildNumber\0".encode_utf16().collect();
-        let mut buf = [0u16; 32];
-        let mut size = (buf.len() * std::mem::size_of::<u16>()) as u32;
-        let status = unsafe {
-            RegGetValueW(
-                HKEY_LOCAL_MACHINE,
-                subkey.as_ptr(),
-                value.as_ptr(),
-                RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
-                std::ptr::null_mut(),
-                buf.as_mut_ptr() as *mut std::ffi::c_void,
-                &mut size,
-            )
-        };
-        if status == 0 {
-            let len = (size as usize / 2).saturating_sub(1);
-            let text = String::from_utf16_lossy(&buf[..len]);
-            if let Ok(build) = text.trim().parse::<u32>() {
-                return build >= 22621;
+        static BUILD: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+        *BUILD.get_or_init(|| {
+            let subkey: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\0"
+                .encode_utf16()
+                .collect();
+            let value: Vec<u16> = "CurrentBuildNumber\0".encode_utf16().collect();
+            let mut buf = [0u16; 32];
+            let mut size = (buf.len() * std::mem::size_of::<u16>()) as u32;
+            let status = unsafe {
+                RegGetValueW(
+                    HKEY_LOCAL_MACHINE,
+                    subkey.as_ptr(),
+                    value.as_ptr(),
+                    RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+                    std::ptr::null_mut(),
+                    buf.as_mut_ptr() as *mut std::ffi::c_void,
+                    &mut size,
+                )
+            };
+            if status == 0 {
+                let len = (size as usize / 2).saturating_sub(1);
+                let text = String::from_utf16_lossy(&buf[..len]);
+                return text.trim().parse::<u32>().ok();
             }
-        }
+            None
+        })
     }
-    false
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// True when the DWM SystemBackdrop API (Windows 11 22H2, build 22621+) exists.
+pub fn mica_supported() -> bool {
+    windows_build().is_some_and(|build| build >= 22621)
 }
 
 /// Tells DWM whether the window frame and backdrop use the dark variant.

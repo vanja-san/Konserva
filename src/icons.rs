@@ -1,11 +1,10 @@
-//! Vector icons rendered from embedded SVG data (24 px grid, rounded strokes
-//! in the Lucide style). The icon element takes its color from `text_color`,
-//! so no image or font assets are bundled.
+//! Icons: vector glyphs rendered from embedded SVG data (24 px grid, Lucide
+//! style) and Windows caption glyphs from the system icon font.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use gpui::{Hsla, IntoElement, Styled as _, px, svg};
+use gpui::{Div, Hsla, IntoElement, ParentElement as _, Styled as _, px, svg};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Icon {
@@ -27,9 +26,6 @@ pub enum Icon {
     Refresh,
     Save,
     Close,
-    WindowMin,
-    WindowMax,
-    WindowClose,
     Terminal,
     Cube,
     Plug,
@@ -37,6 +33,15 @@ pub enum Icon {
     Info,
     ArrowUp,
     ToggleAll,
+}
+
+/// Window caption buttons rendered as glyphs from the Windows icon font.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CaptionIcon {
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
 }
 
 /// Wraps a 24 px stroke icon body into a full SVG document.
@@ -56,18 +61,6 @@ macro_rules! filled {
     ($body:literal) => {
         concat!(
             r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#000" stroke="none">"##,
-            $body,
-            "</svg>"
-        )
-        .as_bytes()
-    };
-}
-
-/// Windows caption glyphs drawn on a 10 px grid with a 1 px hairline stroke.
-macro_rules! caption {
-    ($body:literal) => {
-        concat!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" fill="none" stroke="#000" stroke-width="1">"##,
             $body,
             "</svg>"
         )
@@ -117,9 +110,6 @@ fn svg_data(icon: Icon) -> &'static [u8] {
             r#"<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>"#
         ),
         Icon::Close => stroke!(r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#),
-        Icon::WindowMin => caption!(r#"<path d="M0 5h10"/>"#),
-        Icon::WindowMax => caption!(r#"<rect x="0.5" y="0.5" width="9" height="9"/>"#),
-        Icon::WindowClose => caption!(r#"<path d="M0 0l10 10M10 0L0 10"/>"#),
         Icon::Terminal => stroke!(r#"<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>"#),
         Icon::Cube => stroke!(
             r#"<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>"#
@@ -169,4 +159,34 @@ pub fn icon(icon: Icon, size: f32, color: Hsla, width: f32) -> impl IntoElement 
         .size(px(size))
         .flex_none()
         .text_color(color)
+}
+
+/// Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on Windows 10.
+fn caption_font() -> &'static str {
+    if crate::theme::windows_build().is_some_and(|build| build >= 22000) {
+        "Segoe Fluent Icons"
+    } else {
+        "Segoe MDL2 Assets"
+    }
+}
+
+/// Draws a caption button glyph with the platform icon font.
+pub fn caption(icon: CaptionIcon, size: f32, color: Hsla) -> Div {
+    let glyph = match icon {
+        CaptionIcon::Minimize => '\u{E921}',
+        CaptionIcon::Maximize => '\u{E922}',
+        CaptionIcon::Restore => '\u{E923}',
+        CaptionIcon::Close => '\u{E8BB}',
+    };
+    gpui::div()
+        .size(px(size))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .font_family(caption_font())
+        .text_size(px(size))
+        .line_height(px(size))
+        .text_color(color)
+        .child(glyph.to_string())
 }
