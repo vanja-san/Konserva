@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -9,18 +10,45 @@ use crate::log;
 use crate::model::{AppConfig, Server};
 use crate::paths::Paths;
 
-/// Writes `text` atomically: `<file>.tmp` -> flush to disk -> rename over `<file>`.
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn create_temp_file(path: &Path) -> io::Result<(PathBuf, fs::File)> {
+    for _ in 0..16 {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let suffix = format!(".tmp.{}.{seq}", std::process::id());
+        let tmp = with_suffix(path, &suffix);
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not create a unique temporary file",
+    ))
+}
+
+/// Writes `text` atomically: unique temp -> flush to disk -> rename over `<file>`.
 /// Rename is retried briefly: on Windows an antivirus scan can lock the target.
 pub fn write_text_atomic(path: &Path, text: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = with_suffix(path, ".tmp");
-    {
+    let (tmp, mut file) = create_temp_file(path)?;
+    let write_result = {
         use std::io::Write;
-        let mut file = fs::File::create(&tmp)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
+        file.write_all(text.as_bytes())
+            .and_then(|_| file.sync_all())
+    };
+    drop(file);
+    if let Err(e) = write_result {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
     }
     let mut last_err = None;
     for attempt in 0..5 {
@@ -38,13 +66,15 @@ pub fn write_text_atomic(path: &Path, text: &str) -> io::Result<()> {
     Err(last_err.unwrap_or_else(|| io::Error::other("rename failed")))
 }
 
-/// Writes JSON atomically: `<file>.tmp` -> copy current to `<file>.bak` -> rename.
+/// Writes JSON atomically: copy current to `<file>.bak`, then rename a temp over `<file>`.
 pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     let text = serde_json::to_string_pretty(value)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let bak = with_suffix(path, ".bak");
-    if path.exists() {
-        let _ = fs::copy(path, &bak);
+    if path.exists()
+        && let Ok(current) = fs::read_to_string(path)
+    {
+        let _ = write_text_atomic(&bak, &current);
     }
     write_text_atomic(path, &text)
 }
@@ -71,7 +101,7 @@ pub fn read_json_with_backup<T: DeserializeOwned + Default>(path: &Path, module:
     match fs::read_to_string(&bak) {
         Ok(text) => match serde_json::from_str::<T>(&text) {
             Ok(value) => {
-                if let Err(e) = fs::copy(&bak, path) {
+                if let Err(e) = write_text_atomic(path, &text) {
                     log::warn(
                         module,
                         format!(
@@ -128,6 +158,19 @@ mod tests {
         dir
     }
 
+    fn assert_no_temp_files(dir: &Path) {
+        let leftovers: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.contains(".tmp."))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temporary files left behind: {leftovers:?}"
+        );
+    }
+
     #[test]
     fn atomic_write_creates_backup_and_roundtrips() {
         let dir = temp_dir("store");
@@ -139,7 +182,7 @@ mod tests {
         }];
         write_json_atomic(&file, &first).unwrap();
         assert!(file.exists());
-        assert!(!with_suffix(&file, ".tmp").exists());
+        assert_no_temp_files(&dir);
 
         let second = vec![Server {
             id: "b".into(),
@@ -153,6 +196,7 @@ mod tests {
         }];
         write_json_atomic(&file, &second).unwrap();
         assert!(with_suffix(&file, ".bak").exists());
+        assert_no_temp_files(&dir);
 
         let loaded: Vec<Server> = read_json_with_backup(&file, "test");
         assert_eq!(loaded.len(), 1);
