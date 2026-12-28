@@ -110,10 +110,9 @@ pub fn find_launch_jar(dir: &Path) -> Option<PathBuf> {
             return Some(dir.join(name));
         }
     }
-    if let Some(name) = names
-        .iter()
-        .find(|n| n.to_lowercase().starts_with("quilt-server-") && n.to_lowercase().ends_with(".jar"))
-    {
+    if let Some(name) = names.iter().find(|n| {
+        n.to_lowercase().starts_with("quilt-server-") && n.to_lowercase().ends_with(".jar")
+    }) {
         return Some(dir.join(name));
     }
     for name in &names {
@@ -188,7 +187,9 @@ fn detect_mc_from_log(dir: &Path) -> Option<String> {
                 let tail = &line[idx + marker.len()..];
                 let version: String = tail
                     .chars()
-                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_')
+                    .take_while(|c| {
+                        c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_'
+                    })
                     .collect();
                 let version = version.trim().to_string();
                 if !version.is_empty() {
@@ -223,7 +224,11 @@ fn detect_loader_versions(dir: &Path, loader: ModLoaderType) -> (Option<String>,
     // Returns (loader_version, paper_build).
     match loader {
         ModLoaderType::Forge => {
-            let base = dir.join("libraries").join("net").join("minecraftforge").join("forge");
+            let base = dir
+                .join("libraries")
+                .join("net")
+                .join("minecraftforge")
+                .join("forge");
             let names: Vec<String> = fs::read_dir(&base)
                 .ok()
                 .map(|rd| {
@@ -232,9 +237,7 @@ fn detect_loader_versions(dir: &Path, loader: ModLoaderType) -> (Option<String>,
                         .collect()
                 })
                 .unwrap_or_default();
-            let max_name = names
-                .into_iter()
-                .max_by_key(|name| version_sort_key(name));
+            let max_name = names.into_iter().max_by_key(|name| version_sort_key(name));
             if let Some(name) = max_name {
                 // Folder name is `<mc>-<loader>`.
                 let ver = name
@@ -260,7 +263,11 @@ fn detect_loader_versions(dir: &Path, loader: ModLoaderType) -> (Option<String>,
         }
         ModLoaderType::NeoForge => {
             for artifact in ["neoforge", "forge"] {
-                let base = dir.join("libraries").join("net").join("neoforged").join(artifact);
+                let base = dir
+                    .join("libraries")
+                    .join("net")
+                    .join("neoforged")
+                    .join(artifact);
                 if let Some(ver) = first_matching_dir(&base, "") {
                     return (Some(ver), None);
                 }
@@ -309,11 +316,7 @@ pub fn detect_import(dir: &Path) -> (Option<String>, ModLoader) {
                 .and_then(version_from_filename)
         })
         .or_else(|| detect_mc_from_log(dir))
-        .or_else(|| {
-            dir_names(dir)
-                .iter()
-                .find_map(|n| version_from_filename(n))
-        });
+        .or_else(|| dir_names(dir).iter().find_map(|n| version_from_filename(n)));
 
     let (loader_version, paper_build) = detect_loader_versions(dir, loader_type);
     let mod_loader = ModLoader {
@@ -367,7 +370,10 @@ mod tests {
             version_from_filename("fabric-server-mc.1.21.1-loader.0.16.0-launcher.1.0.1.jar"),
             Some("1.21.1".to_string())
         );
-        assert_eq!(version_from_filename("forge-1.20.1-47.2.0-universal.jar"), Some("1.20.1".to_string()));
+        assert_eq!(
+            version_from_filename("forge-1.20.1-47.2.0-universal.jar"),
+            Some("1.20.1".to_string())
+        );
         assert_eq!(version_from_filename("server.jar"), None);
     }
 }

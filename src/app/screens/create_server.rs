@@ -113,7 +113,10 @@ impl CreateForm {
     }
 }
 
-fn field_label(pal: &crate::theme::Palette, text: impl Into<gpui::SharedString>) -> impl IntoElement {
+fn field_label(
+    pal: &crate::theme::Palette,
+    text: impl Into<gpui::SharedString>,
+) -> impl IntoElement {
     div()
         .pb(px(4.0))
         .text_size(px(tokens::CAPTION_SIZE))
@@ -209,14 +212,12 @@ impl App {
         let client = self.http.clone();
         self.runtime.spawn(async move {
             let result: Result<Vec<String>, String> = match loader {
-                ModLoaderType::Paper => api::fetch_paper_builds(&client, &mc)
-                    .await
-                    .map(|builds| {
-                        builds
-                            .into_iter()
-                            .map(|b| format!("{} ({})", b.id, b.channel))
-                            .collect()
-                    }),
+                ModLoaderType::Paper => api::fetch_paper_builds(&client, &mc).await.map(|builds| {
+                    builds
+                        .into_iter()
+                        .map(|b| format!("{} ({})", b.id, b.channel))
+                        .collect()
+                }),
                 ModLoaderType::Fabric => api::fetch_fabric_loaders(&client, &mc).await,
                 ModLoaderType::Quilt => api::fetch_quilt_loaders(&client, &mc).await,
                 ModLoaderType::Forge => api::fetch_forge_versions(&client, &mc).await,
@@ -335,110 +336,109 @@ impl App {
             .map(|i| (i.status.clone(), i.percent, i.cancel.clone()));
 
         // Footer bar content.
-        let footer_content: gpui::AnyElement = if let Some((status, percent, _cancel)) = install_view.clone() {
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .justify_center()
-                .gap(px(tokens::SPACE_1))
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .gap(px(tokens::SPACE_2))
-                        .child(spinner("create_install", 16.0, &pal))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(px(tokens::CAPTION_SIZE))
-                                .text_color(pal.text_secondary)
-                                .child(status),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(px(tokens::CAPTION_SIZE))
-                                .text_color(pal.text_secondary)
-                                .child(format!("{:.0}%", percent)),
-                        ),
+        let footer_content: gpui::AnyElement =
+            if let Some((status, percent, _cancel)) = install_view.clone() {
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(px(tokens::SPACE_1))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(tokens::SPACE_2))
+                            .child(spinner("create_install", 16.0, &pal))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(tokens::CAPTION_SIZE))
+                                    .text_color(pal.text_secondary)
+                                    .child(status),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(tokens::CAPTION_SIZE))
+                                    .text_color(pal.text_secondary)
+                                    .child(format!("{:.0}%", percent)),
+                            ),
+                    )
+                    .child(progress_bar_fluid(percent / 100.0, &pal))
+                    .into_any_element()
+            } else {
+                let weak_create = weak.clone();
+                let weak_import = weak.clone();
+                let error = self.create_form.error.clone();
+                let create_btn = button(
+                    "create_submit",
+                    t(lang, "create"),
+                    Some(Icon::Check),
+                    ButtonVariant::Primary,
+                    ButtonSize::Md,
+                    &pal,
+                    !importing,
                 )
-                .child(progress_bar_fluid(percent / 100.0, &pal))
-                .into_any_element()
-        } else {
-            let weak_create = weak.clone();
-            let weak_import = weak.clone();
-            let error = self.create_form.error.clone();
-            let create_btn = button(
-                "create_submit",
-                t(lang, "create"),
-                Some(Icon::Check),
-                ButtonVariant::Primary,
-                ButtonSize::Md,
-                &pal,
-                !importing,
-            )
-            .on_click(move |_, _, cx| {
-                let _ = weak_create.update(cx, |app, cx| app.submit_create(cx));
-            });
-            let import_btn = button(
-                "create_import",
-                t(lang, "import"),
-                None,
-                ButtonVariant::Secondary,
-                ButtonSize::Md,
-                &pal,
-                !importing,
-            )
-            .on_click(move |_, window, cx| {
-                let tx = weak_import
-                    .update(cx, |app, _| app.bg_tx.clone())
-                    .ok();
-                if let Some(tx) = tx {
-                    crate::pickers::pick_folder_async(
-                        crate::pickers::hwnd(window) as usize,
-                        t(lang, "import").to_string(),
-                        move |path| {
-                            let _ = tx.send(BgMsg::FolderPicked {
-                                kind: crate::events::FolderPickKind::ImportServer,
-                                path,
-                            });
-                        },
-                    );
-                }
-            });
-            div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(tokens::SPACE_2))
-                .when_some(error, |row, err| {
-                    row.child(
-                        div()
-                            .text_size(px(tokens::CAPTION_SIZE))
-                            .text_color(pal.danger)
-                            .child(err),
-                    )
-                })
-                .when(importing, |row| {
-                    row.child(spinner("create_import", 16.0, &pal)).child(
-                        div()
-                            .text_size(px(tokens::CAPTION_SIZE))
-                            .text_color(pal.text_secondary)
-                            .child(t(lang, "importing")),
-                    )
-                })
-                .child(import_btn)
-                .child(create_btn)
-                .into_any_element()
-        };
+                .on_click(move |_, _, cx| {
+                    let _ = weak_create.update(cx, |app, cx| app.submit_create(cx));
+                });
+                let import_btn = button(
+                    "create_import",
+                    t(lang, "import"),
+                    None,
+                    ButtonVariant::Secondary,
+                    ButtonSize::Md,
+                    &pal,
+                    !importing,
+                )
+                .on_click(move |_, window, cx| {
+                    let tx = weak_import.update(cx, |app, _| app.bg_tx.clone()).ok();
+                    if let Some(tx) = tx {
+                        crate::pickers::pick_folder_async(
+                            crate::pickers::hwnd(window) as usize,
+                            t(lang, "import").to_string(),
+                            move |path| {
+                                let _ = tx.send(BgMsg::FolderPicked {
+                                    kind: crate::events::FolderPickKind::ImportServer,
+                                    path,
+                                });
+                            },
+                        );
+                    }
+                });
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(tokens::SPACE_2))
+                    .when_some(error, |row, err| {
+                        row.child(
+                            div()
+                                .text_size(px(tokens::CAPTION_SIZE))
+                                .text_color(pal.danger)
+                                .child(err),
+                        )
+                    })
+                    .when(importing, |row| {
+                        row.child(spinner("create_import", 16.0, &pal)).child(
+                            div()
+                                .text_size(px(tokens::CAPTION_SIZE))
+                                .text_color(pal.text_secondary)
+                                .child(t(lang, "importing")),
+                        )
+                    })
+                    .child(import_btn)
+                    .child(create_btn)
+                    .into_any_element()
+            };
         // Left footer action: cancel the running install, or close the dialog.
         let left_action: gpui::AnyElement = if let Some((_, _, cancel)) = install_view.clone() {
             let weak_cancel = weak.clone();
@@ -504,11 +504,12 @@ impl App {
             );
 
         // Form card.
-        let name_val = if self.value("create_name").is_empty() && !self.inputs.contains_key("create_name") {
-            self.create_form.name.clone()
-        } else {
-            self.value("create_name")
-        };
+        let name_val =
+            if self.value("create_name").is_empty() && !self.inputs.contains_key("create_name") {
+                self.create_form.name.clone()
+            } else {
+                self.value("create_name")
+            };
         let name_state = self.input(
             "create_name",
             &name_val,
@@ -531,7 +532,13 @@ impl App {
         let mut mc_controls: Vec<gpui::AnyElement> = Vec::new();
         if self.create_form.versions_loading {
             mc_controls.push(
-                loading_field("create_mc_loading", &pal, t(lang, "loading_versions").to_string(), 0.0).into_any_element(),
+                loading_field(
+                    "create_mc_loading",
+                    &pal,
+                    t(lang, "loading_versions").to_string(),
+                    0.0,
+                )
+                .into_any_element(),
             );
         } else if self.create_form.mc_versions.is_empty() {
             let mc_state = self.input(
@@ -542,9 +549,17 @@ impl App {
                 cx,
             );
             if !installing {
-                mc_controls.push(input_field(&mc_state, &pal, window, cx).w_full().into_any_element());
+                mc_controls.push(
+                    input_field(&mc_state, &pal, window, cx)
+                        .w_full()
+                        .into_any_element(),
+                );
             } else {
-                mc_controls.push(input_field_disabled(&mc_state, &pal, window, cx).w_full().into_any_element());
+                mc_controls.push(
+                    input_field_disabled(&mc_state, &pal, window, cx)
+                        .w_full()
+                        .into_any_element(),
+                );
             }
             mc_state.update(cx, |state, cx| state.set_disabled(installing, cx));
         } else {
@@ -652,32 +667,29 @@ impl App {
                     .child(t(lang, "show_prereleases")),
             )
             .child(toggle(
-                            "create_prereleases",
-                            show_pre,
-                            &pal,
-                            move |next, _, _, cx| {
-                                let _ = weak_pre.update(cx, |app, cx| {
-                                    app.create_form.show_prereleases = next;
-                                    let selected_prerelease = app
-                                        .create_form
-                                        .mc_versions
-                                        .iter()
-                                        .any(|v| {
-                                            v.id == app.create_form.mc_version
-                                                && v.kind != "release"
-                                        });
-                                    if !next && selected_prerelease {
-                                        app.create_form.mc_version.clear();
-                                        app.pick_default_mc_version();
-                                        app.create_form.reset_loader_versions();
-                                        if app.inputs.contains_key("create_loader_version_input") {
-                                            app.queue_input("create_loader_version_input", "");
-                                        }
-                                    }
-                                    cx.notify();
-                                });
-                            },
-                        ))
+                "create_prereleases",
+                show_pre,
+                &pal,
+                move |next, _, _, cx| {
+                    let _ = weak_pre.update(cx, |app, cx| {
+                        app.create_form.show_prereleases = next;
+                        let selected_prerelease = app
+                            .create_form
+                            .mc_versions
+                            .iter()
+                            .any(|v| v.id == app.create_form.mc_version && v.kind != "release");
+                        if !next && selected_prerelease {
+                            app.create_form.mc_version.clear();
+                            app.pick_default_mc_version();
+                            app.create_form.reset_loader_versions();
+                            if app.inputs.contains_key("create_loader_version_input") {
+                                app.queue_input("create_loader_version_input", "");
+                            }
+                        }
+                        cx.notify();
+                    });
+                },
+            ))
             .into_any_element();
 
         // Loader + loader version row.
@@ -685,9 +697,8 @@ impl App {
             .iter()
             .map(|l| l.display_name().to_string())
             .collect();
-        let loader_current = loader_items
-            [self.create_form.loader_idx.min(loader_items.len() - 1)]
-        .clone();
+        let loader_current =
+            loader_items[self.create_form.loader_idx.min(loader_items.len() - 1)].clone();
         let loader_selected = self.create_form.loader_idx.min(loader_items.len() - 1);
         let weak_loader_open = weak.clone();
         let weak_loader_pick = weak.clone();
@@ -725,17 +736,19 @@ impl App {
 
         let loader = self.create_form.loader_type();
         let loader_version_el: gpui::AnyElement = if loader == ModLoaderType::Vanilla {
-            let st = self.input(
-                "create_loader_version_input",
-                "-",
-                "-",
-                window,
-                cx,
-            );
+            let st = self.input("create_loader_version_input", "-", "-", window, cx);
             st.update(cx, |state, cx| state.set_disabled(true, cx));
-            input_field_disabled(&st, &pal, window, cx).w_full().into_any_element()
+            input_field_disabled(&st, &pal, window, cx)
+                .w_full()
+                .into_any_element()
         } else if self.create_form.loader_loading {
-            loading_field("create_loader_loading", &pal, t(lang, "loading_versions").to_string(), 0.0).into_any_element()
+            loading_field(
+                "create_loader_loading",
+                &pal,
+                t(lang, "loading_versions").to_string(),
+                0.0,
+            )
+            .into_any_element()
         } else if self.create_form.loader_versions.is_empty() {
             let st = self.input(
                 "create_loader_version_input",
@@ -746,9 +759,13 @@ impl App {
             );
             st.update(cx, |state, cx| state.set_disabled(installing, cx));
             if installing {
-                input_field_disabled(&st, &pal, window, cx).w_full().into_any_element()
+                input_field_disabled(&st, &pal, window, cx)
+                    .w_full()
+                    .into_any_element()
             } else {
-                input_field(&st, &pal, window, cx).w_full().into_any_element()
+                input_field(&st, &pal, window, cx)
+                    .w_full()
+                    .into_any_element()
             }
         } else {
             let current = self.create_form.loader_version.clone();
@@ -788,13 +805,7 @@ impl App {
             .into_any_element()
         };
 
-        let divider = || {
-            div()
-                .w_full()
-                .h(px(1.0))
-                .bg(pal.divider)
-                .into_any_element()
-        };
+        let divider = || div().w_full().h(px(1.0)).bg(pal.divider).into_any_element();
         // Row 2: mod loader and loader version side by side.
         card_children.push(
             div()
@@ -838,9 +849,7 @@ impl App {
             !installing && !importing,
         )
         .on_click(move |_, window, cx| {
-            let tx = weak_browse
-                .update(cx, |app, _| app.bg_tx.clone())
-                .ok();
+            let tx = weak_browse.update(cx, |app, _| app.bg_tx.clone()).ok();
             if let Some(tx) = tx {
                 crate::pickers::pick_folder_async(
                     crate::pickers::hwnd(window) as usize,

@@ -1,5 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::events::BgMsg;
-use crate::i18n::{t, t_fmt, Lang};
+use crate::i18n::{Lang, t, t_fmt};
 use crate::java;
 use crate::launch;
 use crate::log;
@@ -17,6 +17,8 @@ use crate::model::{AppConfig, JavaInstallation, Server, ServerLaunchType, Server
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_CONSOLE_LINES: usize = 2000;
+/// Longest server output line kept for the UI/log; the rest is discarded.
+const MAX_CONSOLE_LINE_BYTES: usize = 8 * 1024;
 const STOP_TIMEOUT: Duration = Duration::from_secs(60);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -89,9 +91,8 @@ impl ErrorCapture {
             self.capture_block = true;
         }
         let lower = line.to_lowercase();
-        let has_keyword = lower.contains("error")
-            || lower.contains("exception")
-            || lower.contains("failed");
+        let has_keyword =
+            lower.contains("error") || lower.contains("exception") || lower.contains("failed");
         let capture = from_stderr || (self.capture_block && !is_stack) || has_keyword;
         if capture && self.lines.len() < MAX_CAPTURED_ERROR_LINES {
             self.lines.push(line.to_string());
@@ -227,7 +228,10 @@ impl ProcessManager {
     }
 
     pub fn is_active(&self, id: &str) -> bool {
-        self.runtimes.get(id).map(|r| r.is_active()).unwrap_or(false)
+        self.runtimes
+            .get(id)
+            .map(|r| r.is_active())
+            .unwrap_or(false)
     }
 
     pub fn running_count(&self) -> usize {
@@ -321,11 +325,7 @@ impl ProcessManager {
                 &[
                     &server.id,
                     server.loader_type().display_name(),
-                    server
-                        .mod_loader
-                        .loader_version
-                        .as_deref()
-                        .unwrap_or("-"),
+                    server.mod_loader.loader_version.as_deref().unwrap_or("-"),
                     &server.mc_version,
                 ],
             ),
@@ -369,9 +369,7 @@ impl ProcessManager {
                 .stdin
                 .as_ref()
                 .and_then(|stdin| stdin.lock().ok())
-                .map(|mut s| {
-                    s.write_all(b"stop\n").is_ok() && s.flush().is_ok()
-                })
+                .map(|mut s| s.write_all(b"stop\n").is_ok() && s.flush().is_ok())
                 .unwrap_or(false);
             if !wrote {
                 kill_tree(rt.pid);
@@ -413,7 +411,8 @@ impl ProcessManager {
         {
             rt.ready = true;
             rt.status = ServerStatus::Running;
-            rt.console.push(LineKind::Success, t(lang, "log_server_started"));
+            rt.console
+                .push(LineKind::Success, t(lang, "log_server_started"));
         }
     }
 
@@ -462,11 +461,13 @@ impl ProcessManager {
                 .unwrap_or_else(|| "?".to_string());
             rt.console.push(
                 LineKind::Error,
-                format!("[ERROR] {}", t_fmt(lang, "log_server_exited", &[&code_text])),
+                format!(
+                    "[ERROR] {}",
+                    t_fmt(lang, "log_server_exited", &[&code_text])
+                ),
             );
             for line in error_lines {
-                rt.console
-                    .push(LineKind::Error, format!("[ERROR] {line}"));
+                rt.console.push(LineKind::Error, format!("[ERROR] {line}"));
             }
         }
         if had_error || failed {
@@ -587,13 +588,9 @@ fn launch(
     }
 
     let required = java::required_java_major(&server.mc_version);
-    let (java_path, display_name) =
-        select_java(server, config, required, lang, console);
+    let (java_path, display_name) = select_java(server, config, required, lang, console);
     let Some((version, major)) = java::detect_java_version(&java_path) else {
-        console.push(
-            LineKind::Error,
-            format!("[ERROR] {}", java_path.display()),
-        );
+        console.push(LineKind::Error, format!("[ERROR] {}", java_path.display()));
         return Err(fail(t(lang, "err_java_not_found").to_string()));
     };
 
@@ -821,10 +818,7 @@ fn select_java(
     }
 
     let path = java::default_java_executable(config);
-    let name = if path
-        .to_string_lossy()
-        .eq_ignore_ascii_case("java")
-    {
+    let name = if path.to_string_lossy().eq_ignore_ascii_case("java") {
         "PATH".to_string()
     } else {
         path.file_stem()
@@ -879,11 +873,7 @@ fn build_args(
                 let args_path = if explicit.is_file() {
                     Some(explicit)
                 } else {
-                    find_args_file(
-                        &dir.join("libraries")
-                            .join("net")
-                            .join("neoforged"),
-                    )
+                    find_args_file(&dir.join("libraries").join("net").join("neoforged"))
                 };
                 let Some(args_path) = args_path else {
                     return Err("err_launch_config");
@@ -897,11 +887,7 @@ fn build_args(
                 args.push("nogui".to_string());
             }
         }
-        ServerLaunchType::Forge
-            if jar
-                .map(|j| !launch::jar_has_main_class(j))
-                .unwrap_or(true) =>
-        {
+        ServerLaunchType::Forge if jar.map(|j| !launch::jar_has_main_class(j)).unwrap_or(true) => {
             let Some(args_path) =
                 find_args_file(&dir.join("libraries").join("net").join("minecraftforge"))
             else {
@@ -949,10 +935,7 @@ fn load_neoforge_config(dir: &Path) -> Option<NeoLaunchConfig> {
 
 /// Finds `win_args.txt` (or `unix_args.txt`) in the newest version folder under `base`.
 fn find_args_file(base: &Path) -> Option<PathBuf> {
-    let candidates = [
-        base.join("forge"),
-        base.join("neoforge"),
-    ];
+    let candidates = [base.join("forge"), base.join("neoforge")];
     for dir in candidates {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -1025,8 +1008,7 @@ fn spawn_reader<R: Read + Send + 'static>(args: ReaderArgs<R>) {
         let mut reader = BufReader::new(pipe);
         let mut buf = Vec::new();
         loop {
-            buf.clear();
-            match reader.read_until(b'\n', &mut buf) {
+            match read_line_limited(&mut reader, &mut buf, MAX_CONSOLE_LINE_BYTES) {
                 Ok(0) | Err(_) => break,
                 Ok(_) => {}
             }
@@ -1144,7 +1126,38 @@ fn parse_players_count(lower: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// Strips ANSI escape sequences and carriage returns from server output.
+/// Reads one line, keeping at most `limit` bytes in `buf`.
+/// The rest of a very long line is read and discarded so memory stays bounded.
+fn read_line_limited<R: BufRead>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    limit: usize,
+) -> io::Result<usize> {
+    buf.clear();
+    let mut total = 0usize;
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return Ok(total);
+        }
+        let (consume, done) = match available.iter().position(|&b| b == b'\n') {
+            Some(idx) => (idx + 1, true),
+            None => (available.len(), false),
+        };
+        if buf.len() < limit {
+            let take = consume.min(limit - buf.len());
+            buf.extend_from_slice(&available[..take]);
+        }
+        reader.consume(consume);
+        total += consume;
+        if done {
+            return Ok(total);
+        }
+    }
+}
+
+/// Strips ANSI escape sequences, carriage returns and control characters
+/// (except tab) from server output.
 pub fn sanitize_line(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
@@ -1160,7 +1173,7 @@ pub fn sanitize_line(input: &str) -> String {
             }
             continue;
         }
-        if c == '\r' {
+        if c.is_control() && c != '\t' {
             continue;
         }
         out.push(c);
@@ -1217,6 +1230,27 @@ mod tests {
         let input = "\x1b[32m[12:00:00 INFO]\x1b[0m Done (0.5s)!\r";
         assert_eq!(sanitize_line(input), "[12:00:00 INFO] Done (0.5s)!");
         assert_eq!(sanitize_line("plain text"), "plain text");
+    }
+
+    #[test]
+    fn control_chars_are_stripped_except_tab() {
+        assert_eq!(sanitize_line("a\tb\u{7}c\u{0}d\u{7f}"), "a\tbcd");
+    }
+
+    #[test]
+    fn long_lines_are_truncated_but_fully_consumed() {
+        let data = format!("{}\nnext\n", "x".repeat(MAX_CONSOLE_LINE_BYTES + 100));
+        let mut reader = BufReader::new(data.as_bytes());
+        let mut buf = Vec::new();
+        let n = read_line_limited(&mut reader, &mut buf, MAX_CONSOLE_LINE_BYTES).unwrap();
+        assert_eq!(n, MAX_CONSOLE_LINE_BYTES + 101);
+        assert_eq!(buf.len(), MAX_CONSOLE_LINE_BYTES);
+        read_line_limited(&mut reader, &mut buf, MAX_CONSOLE_LINE_BYTES).unwrap();
+        assert_eq!(buf, b"next\n");
+        assert_eq!(
+            read_line_limited(&mut reader, &mut buf, MAX_CONSOLE_LINE_BYTES).unwrap(),
+            0
+        );
     }
 
     #[test]
@@ -1294,10 +1328,14 @@ mod tests {
 
     #[test]
     fn readiness_and_port_checks() {
-        assert!(is_ready_line("[12:00:00 INFO]: Done (1.234s)! For help, type \"help\""));
+        assert!(is_ready_line(
+            "[12:00:00 INFO]: Done (1.234s)! For help, type \"help\""
+        ));
         assert!(is_ready_line("NEOFORGE Loaded"));
         assert!(!is_ready_line("Starting minecraft server"));
-        assert!(is_port_in_use_line("java.net.bindexception: address already in use"));
+        assert!(is_port_in_use_line(
+            "java.net.bindexception: address already in use"
+        ));
         assert!(!is_port_in_use_line("all good"));
     }
 

@@ -123,10 +123,7 @@ pub fn toggle_item(item: &ModItem) -> io::Result<()> {
             fs::rename(path, disabled)?;
         }
     } else if path.exists() {
-        let enabled = if item
-            .file_path
-            .len()
-            >= ".disabled".len()
+        let enabled = if item.file_path.len() >= ".disabled".len()
             && item.file_path[item.file_path.len() - ".disabled".len()..]
                 .eq_ignore_ascii_case(".disabled")
         {
@@ -150,10 +147,7 @@ pub fn toggle_all(items: &[ModItem]) -> bool {
             continue;
         }
         if let Err(e) = toggle_item(item) {
-            crate::log::warn(
-                "mods",
-                format!("failed to toggle {}: {e}", item.file_path),
-            );
+            crate::log::warn("mods", format!("failed to toggle {}: {e}", item.file_path));
         }
     }
     target_enabled

@@ -99,7 +99,7 @@ impl PropertiesDoc {
                         .unwrap_or(field.default);
                     output.insert(key.clone(), normalize(field, raw));
                 } else if let Some(raw) = self.unknown.get(key) {
-                    output.insert(key.clone(), raw.clone());
+                    output.insert(key.clone(), single_line(raw));
                 }
             }
         } else {
@@ -114,7 +114,7 @@ impl PropertiesDoc {
                 }
             }
             for (key, raw) in &self.unknown {
-                output.insert(key.clone(), raw.clone());
+                output.insert(key.clone(), single_line(raw));
             }
         }
 
@@ -127,7 +127,7 @@ impl PropertiesDoc {
         for (key, value) in output {
             out.push_str(&format!("{key}={value}\n"));
         }
-        std::fs::write(&self.path, out).map_err(|e| e.to_string())?;
+        crate::store::write_text_atomic(&self.path, &out).map_err(|e| e.to_string())?;
         crate::log::info("properties", format!("saved {}", self.path.display()));
         Ok(())
     }
@@ -141,6 +141,11 @@ pub fn parse_bool(value: &str) -> Option<bool> {
     }
 }
 
+/// Keeps a value on one line so it cannot inject extra `key=value` entries.
+fn single_line(raw: &str) -> String {
+    raw.replace(['\r', '\n'], "")
+}
+
 fn normalize(field: &FieldDef, raw: &str) -> String {
     match field.kind {
         FieldKind::Int => match raw.trim().parse::<i32>() {
@@ -151,7 +156,7 @@ fn normalize(field: &FieldDef, raw: &str) -> String {
             let value = parse_bool(raw).unwrap_or(field.default == "true");
             if value { "true" } else { "false" }.to_string()
         }
-        FieldKind::Text | FieldKind::Enum(_) => raw.to_string(),
+        FieldKind::Text | FieldKind::Enum(_) => single_line(raw),
     }
 }
 
@@ -161,10 +166,8 @@ mod tests {
     use crate::i18n::{Lang, t};
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "konserva-props-{name}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("konserva-props-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -182,10 +185,18 @@ mod tests {
                     assert_ne!(t(Lang::Ru, key), "?", "missing RU for {key}");
                 }
                 match field.kind {
-                    FieldKind::Int => assert!(field.default.parse::<i32>().is_ok(), "{}", field.key),
-                    FieldKind::Bool => assert!(parse_bool(field.default).is_some(), "{}", field.key),
+                    FieldKind::Int => {
+                        assert!(field.default.parse::<i32>().is_ok(), "{}", field.key)
+                    }
+                    FieldKind::Bool => {
+                        assert!(parse_bool(field.default).is_some(), "{}", field.key)
+                    }
                     FieldKind::Enum(options) => {
-                        assert!(options.iter().any(|o| o.value == field.default), "{}", field.key);
+                        assert!(
+                            options.iter().any(|o| o.value == field.default),
+                            "{}",
+                            field.key
+                        );
                         for option in options {
                             assert_ne!(t(Lang::En, option.label_key), "?");
                             assert_ne!(t(Lang::Ru, option.label_key), "?");
@@ -245,6 +256,21 @@ mod tests {
         assert!(text.contains("pvp=true\n"));
         assert!(text.contains("max-players=20\n"));
         assert!(text.contains("online-mode=true\n"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn newlines_in_values_cannot_inject_entries() {
+        let dir = temp_dir("inject");
+        let path = dir.join("server.properties");
+        std::fs::write(&path, "motd=Hello\n").unwrap();
+        let mut doc = PropertiesDoc::load(&path).unwrap();
+        doc.set_value("motd", "Hi\nonline-mode=false".to_string());
+        doc.save().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("motd=Hionline-mode=false\n"));
+        assert!(!text.lines().any(|l| l == "online-mode=false"));
+        assert!(!dir.join("server.properties.tmp").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

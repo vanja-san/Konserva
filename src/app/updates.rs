@@ -81,7 +81,10 @@ impl App {
         if self.update_applying.is_some() {
             return;
         }
-        self.update_applying = Some((0.0, crate::i18n::t(self.lang, "update_preparing").to_string()));
+        self.update_applying = Some((
+            0.0,
+            crate::i18n::t(self.lang, "update_preparing").to_string(),
+        ));
         let tx = self.bg_tx.clone();
         let client = self.http.clone();
         self.runtime.spawn(async move {

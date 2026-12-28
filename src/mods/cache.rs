@@ -6,8 +6,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::log;
-use crate::mods::service::ModUpdateInfo;
 use crate::mods::ModItem;
+use crate::mods::service::ModUpdateInfo;
 use crate::paths::Paths;
 use crate::store;
 

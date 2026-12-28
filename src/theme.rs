@@ -202,9 +202,11 @@ impl Palette {
         } else {
             c(0x0A0A0A)
         };
-        self.selected = self
-            .accent
-            .opacity(if self.is_dark { 30.0 / 255.0 } else { 22.0 / 255.0 });
+        self.selected = self.accent.opacity(if self.is_dark {
+            30.0 / 255.0
+        } else {
+            22.0 / 255.0
+        });
     }
 
     /// Hairline edge of elevated surfaces (dialogs, popups).
@@ -219,12 +221,20 @@ impl Palette {
 
     /// Accent tint used behind icons and badges.
     pub fn accent_soft(&self) -> Hsla {
-        self.accent.opacity(if self.is_dark { 0x26 as f32 / 255.0 } else { 0x1A as f32 / 255.0 })
+        self.accent.opacity(if self.is_dark {
+            0x26 as f32 / 255.0
+        } else {
+            0x1A as f32 / 255.0
+        })
     }
 
     /// Danger tint used for destructive icon tiles.
     pub fn danger_soft(&self) -> Hsla {
-        self.danger.opacity(if self.is_dark { 0x26 as f32 / 255.0 } else { 0x1A as f32 / 255.0 })
+        self.danger.opacity(if self.is_dark {
+            0x26 as f32 / 255.0
+        } else {
+            0x1A as f32 / 255.0
+        })
     }
 
     /// Surfaces for the Windows 11 Mica backdrop: the window background, title
@@ -300,9 +310,10 @@ pub fn system_accent_rgb() -> Option<(u8, u8, u8)> {
         use windows_sys::Win32::System::Registry::{
             HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RegGetValueW,
         };
-        let accent_key: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent\0"
-            .encode_utf16()
-            .collect();
+        let accent_key: Vec<u16> =
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent\0"
+                .encode_utf16()
+                .collect();
         let palette_name: Vec<u16> = "AccentPalette\0".encode_utf16().collect();
         let mut palette = [0u8; 32];
         let mut size = palette.len() as u32;
@@ -405,9 +416,7 @@ fn channel_linear(value: u8) -> f32 {
 }
 
 fn luminance(rgb: (u8, u8, u8)) -> f32 {
-    0.2126 * channel_linear(rgb.0)
-        + 0.7152 * channel_linear(rgb.1)
-        + 0.0722 * channel_linear(rgb.2)
+    0.2126 * channel_linear(rgb.0) + 0.7152 * channel_linear(rgb.1) + 0.0722 * channel_linear(rgb.2)
 }
 
 fn contrast(a: (u8, u8, u8), b: (u8, u8, u8)) -> f32 {
@@ -504,9 +513,10 @@ pub fn system_is_dark() -> bool {
         use windows_sys::Win32::System::Registry::{
             HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW,
         };
-        let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
-            .encode_utf16()
-            .collect();
+        let subkey: Vec<u16> =
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
+                .encode_utf16()
+                .collect();
         let value: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
         let mut data: u32 = 1;
         let mut size = std::mem::size_of::<u32>() as u32;

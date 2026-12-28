@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
@@ -16,8 +16,7 @@ use crate::paths::Paths;
 pub const USER_AGENT: &str = concat!("Konserva/", env!("CARGO_PKG_VERSION"));
 const MAX_METADATA_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
-pub const MC_MANIFEST_URL: &str =
-    "https://launchermeta.mojang.com/mc/game/version_manifest.json";
+pub const MC_MANIFEST_URL: &str = "https://launchermeta.mojang.com/mc/game/version_manifest.json";
 pub const MC_MANIFEST_BMCL_URL: &str =
     "https://bmclapi2.bangbang93.com/mc/game/version_manifest.json";
 pub const FABRIC_META: &str = "https://meta.fabricmc.net/v2";
@@ -46,9 +45,7 @@ pub fn is_allowed_remote_url(raw: &str) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };
-    let host = host
-        .trim_matches(['[', ']'])
-        .trim_end_matches('.');
+    let host = host.trim_matches(['[', ']']).trim_end_matches('.');
     if let Ok(ip) = host.parse::<IpAddr>() {
         return match ip {
             IpAddr::V4(v4) => {
@@ -200,9 +197,21 @@ pub async fn fetch_mc_versions(
     let mut out = Vec::with_capacity(list.len());
     for item in list {
         let entry = VersionEntry {
-            id: item.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            kind: item.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            url: item.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            id: item
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            kind: item
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            url: item
+                .get("url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
             release_time: item
                 .get("releaseTime")
                 .and_then(|v| v.as_str())
@@ -242,7 +251,10 @@ pub async fn fetch_vanilla_server_download(
         .unwrap_or("")
         .to_ascii_lowercase();
     let size = server.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
-    if url.is_empty() || sha1.len() != 40 || !sha1.bytes().all(|b| b.is_ascii_hexdigit()) || size == 0
+    if url.is_empty()
+        || sha1.len() != 40
+        || !sha1.bytes().all(|b| b.is_ascii_hexdigit())
+        || size == 0
     {
         return Err(
             "err_server_response|version JSON has incomplete server download metadata".to_string(),
@@ -399,7 +411,10 @@ pub async fn fetch_forge_promo(
     recommended: bool,
 ) -> Option<String> {
     let value: Value = get_json(client, FORGE_PROMOS_URL).await.ok()?;
-    let key = format!("{mc}-{}", if recommended { "recommended" } else { "latest" });
+    let key = format!(
+        "{mc}-{}",
+        if recommended { "recommended" } else { "latest" }
+    );
     value
         .get("promos")
         .and_then(|p| p.get(&key))
@@ -454,7 +469,9 @@ pub async fn fetch_neoforge_versions(
 pub fn forge_installer_urls(mc: &str, ver: &str) -> [String; 2] {
     [
         format!("{FORGE_MAVEN}/net/minecraftforge/forge/{mc}-{ver}/forge-{mc}-{ver}-installer.jar"),
-        format!("{FORGE_MAVEN_FALLBACK}/net/minecraftforge/forge/{mc}-{ver}/forge-{mc}-{ver}-installer.jar"),
+        format!(
+            "{FORGE_MAVEN_FALLBACK}/net/minecraftforge/forge/{mc}-{ver}/forge-{mc}-{ver}-installer.jar"
+        ),
     ]
 }
 
@@ -485,6 +502,7 @@ pub struct PaperBuild {
     pub id: String,
     pub channel: String,
     pub url: String,
+    pub sha256: String,
 }
 
 pub async fn fetch_paper_builds(
@@ -514,8 +532,19 @@ pub async fn fetch_paper_builds(
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
+        let sha256 = item
+            .pointer("/downloads/server:default/checksums/sha256")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
         if !url.is_empty() {
-            out.push(PaperBuild { id, channel, url });
+            out.push(PaperBuild {
+                id,
+                channel,
+                url,
+                sha256,
+            });
         }
     }
     Ok(out)
@@ -535,7 +564,9 @@ pub async fn download_file<F: FnMut(u64, Option<u64>)>(
         return Err("err_install_cancelled".to_string());
     }
     if !is_allowed_remote_url(url) {
-        return Err(format!("err_network|refusing disallowed download URL: {url}"));
+        return Err(format!(
+            "err_network|refusing disallowed download URL: {url}"
+        ));
     }
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent)
@@ -584,6 +615,9 @@ pub async fn download_file<F: FnMut(u64, Option<u64>)>(
         file.flush()
             .await
             .map_err(|e| format!("err_install_files|flush failed: {e}"))?;
+        file.sync_all()
+            .await
+            .map_err(|e| format!("err_install_files|sync failed: {e}"))?;
         drop(file);
         tokio::fs::rename(&part, dest)
             .await
@@ -645,6 +679,53 @@ pub async fn verify_file_sha1(
     .map_err(|e| format!("err_install_files|checksum task failed: {e}"))?
 }
 
+/// Checks a downloaded file against an expected SHA-256.
+pub async fn verify_file_sha256(path: &Path, expected_sha256: &str) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    let expected = expected_sha256.trim().to_ascii_lowercase();
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("err_server_response|missing or invalid expected SHA-256".to_string());
+    }
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        let mut file = std::fs::File::open(&path)
+            .map_err(|e| format!("err_install_files|cannot open file: {e}"))?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = file
+                .read(&mut buf)
+                .map_err(|e| format!("err_install_files|cannot read file: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        let actual = crate::mods::service::to_hex(&hasher.finalize());
+        if actual != expected {
+            return Err(format!(
+                "err_download_corrupt|SHA-256 mismatch: expected {expected}, got {actual}"
+            ));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("err_install_files|checksum task failed: {e}"))?
+}
+
+/// Extracts the first 40-hex SHA-1 token from a Maven `.sha1` file.
+pub fn parse_sha1_text(text: &str) -> Option<String> {
+    let hash = text.split_whitespace().next()?.to_ascii_lowercase();
+    (hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit())).then_some(hash)
+}
+
+/// Fetches the `.sha1` checksum that Maven repositories publish next to an artifact.
+pub async fn fetch_maven_sha1(client: &reqwest::Client, url: &str) -> Option<String> {
+    let text = get_text(client, &format!("{url}.sha1")).await.ok()?;
+    parse_sha1_text(&text)
+}
+
 fn part_path(dest: &Path) -> PathBuf {
     let mut name = dest.as_os_str().to_os_string();
     name.push(".part");
@@ -673,7 +754,10 @@ mod tests {
         let old = neoforge_installer_urls("1.20.4", "20.4.237");
         assert!(old.iter().any(|u| u.contains("/neoforge/")));
         assert!(old.iter().any(|u| u.contains("/forge/")));
-        assert!(old.iter().any(|u| u.contains("/api/v1/installer/1.20.4-20.4.237")));
+        assert!(
+            old.iter()
+                .any(|u| u.contains("/api/v1/installer/1.20.4-20.4.237"))
+        );
         let new = neoforge_installer_urls("1.21.1", "21.1.72");
         assert!(!new.iter().any(|u| u.contains("/net/neoforged/forge/")));
     }
@@ -694,10 +778,24 @@ mod tests {
     }
 
     #[test]
+    fn sha1_text_parsing() {
+        assert_eq!(
+            parse_sha1_text("AABBCCDDEEFF00112233445566778899AABBCCDD  forge-installer.jar\n"),
+            Some("aabbccddeeff00112233445566778899aabbccdd".to_string())
+        );
+        assert_eq!(parse_sha1_text("not-a-hash"), None);
+        assert_eq!(parse_sha1_text(""), None);
+    }
+
+    #[test]
     fn fabric_urls() {
-        assert!(fabric_server_jar_url("1.21.1", "0.16.0", "1.0.1")
-            .ends_with("/v2/versions/loader/1.21.1/0.16.0/1.0.1/server/jar"));
-        assert!(fabric_server_jar_url_bmcl("1.21.1", "0.16.0", "1.0.1")
-            .starts_with("https://bmclapi2.bangbang93.com/fabric-meta/"));
+        assert!(
+            fabric_server_jar_url("1.21.1", "0.16.0", "1.0.1")
+                .ends_with("/v2/versions/loader/1.21.1/0.16.0/1.0.1/server/jar")
+        );
+        assert!(
+            fabric_server_jar_url_bmcl("1.21.1", "0.16.0", "1.0.1")
+                .starts_with("https://bmclapi2.bangbang93.com/fabric-meta/")
+        );
     }
 }

@@ -188,11 +188,17 @@ pub async fn check_for_updates(
     let mut result = HashMap::new();
     let loaders = mod_loaders(loader);
     if loaders.is_empty() {
-        log::info("mods", "mod loader does not support mod updates; check skipped");
+        log::info(
+            "mods",
+            "mod loader does not support mod updates; check skipped",
+        );
         return Ok(result);
     }
     if game_version.trim().is_empty() {
-        log::warn("mods", "Minecraft version is empty; mod update check skipped");
+        log::warn(
+            "mods",
+            "Minecraft version is empty; mod update check skipped",
+        );
         return Ok(result);
     }
 
@@ -242,9 +248,7 @@ pub async fn check_for_updates(
             ModUpdateInfo {
                 file_path: path.clone(),
                 current_hash: hash.clone(),
-                current_version: current_versions
-                    .get(hash)
-                    .map(|v| v.version_number.clone()),
+                current_version: current_versions.get(hash).map(|v| v.version_number.clone()),
                 version_id: latest.id.clone(),
                 project_id: latest.project_id.clone(),
                 latest_version: latest.version_number.clone(),
@@ -309,14 +313,9 @@ async fn apply_project_fallback(
 
     let mut by_project: HashMap<String, Vec<modrinth::ModrinthVersion>> = HashMap::new();
     for project_id in &project_ids {
-        let versions = modrinth::get_project_versions(
-            client,
-            project_id,
-            loaders,
-            &[game_version],
-            types,
-        )
-        .await;
+        let versions =
+            modrinth::get_project_versions(client, project_id, loaders, &[game_version], types)
+                .await;
         if !versions.is_empty() {
             map_insert_ci(&mut by_project, project_id, versions);
         }
@@ -381,7 +380,12 @@ pub async fn resolve_metadata(
     }
 
     let mut current_versions: HashMap<String, modrinth::ModrinthVersion> = HashMap::new();
-    for chunk in hash_to_path.keys().cloned().collect::<Vec<_>>().chunks(HASH_BATCH_SIZE) {
+    for chunk in hash_to_path
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>()
+        .chunks(HASH_BATCH_SIZE)
+    {
         if let Ok(current) = modrinth::get_current_versions(client, chunk).await {
             for (hash, version) in current {
                 current_versions.insert(hash.to_ascii_lowercase(), version);
@@ -517,9 +521,8 @@ pub async fn apply_update(
 
         let mut backup_path = None;
         if old.is_file() && !backup_directory.as_os_str().is_empty() {
-            std::fs::create_dir_all(backup_directory).map_err(|e| {
-                ApplyError::message(format!("cannot create backup folder: {e}"))
-            })?;
+            std::fs::create_dir_all(backup_directory)
+                .map_err(|e| ApplyError::message(format!("cannot create backup folder: {e}")))?;
             let file_name = old
                 .file_name()
                 .map(|n| n.to_os_string())
@@ -534,9 +537,8 @@ pub async fn apply_update(
         // rename never leaves the folder without a mod file.
         if let Err(first_err) = std::fs::rename(&temp, &target) {
             if target.exists() {
-                std::fs::remove_file(&target).map_err(|e| {
-                    ApplyError::message(format!("failed to replace mod: {e}"))
-                })?;
+                std::fs::remove_file(&target)
+                    .map_err(|e| ApplyError::message(format!("failed to replace mod: {e}")))?;
                 std::fs::rename(&temp, &target)
                     .map_err(|e| ApplyError::message(format!("failed to move new mod: {e}")))?;
             } else {
@@ -588,14 +590,19 @@ mod tests {
         let file = dir.join("abc.txt");
         std::fs::write(&file, b"abc").unwrap();
         let hash = sha512_file(&file).unwrap();
-        assert!(hash.starts_with("ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"));
+        assert!(
+            hash.starts_with("ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a")
+        );
         assert_eq!(hash.len(), 128);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn file_name_validation_rejects_traversal() {
-        assert_eq!(safe_file_name("sodium-0.5.jar").as_deref(), Some("sodium-0.5.jar"));
+        assert_eq!(
+            safe_file_name("sodium-0.5.jar").as_deref(),
+            Some("sodium-0.5.jar")
+        );
         assert!(safe_file_name("").is_none());
         assert!(safe_file_name("..").is_none());
         assert!(safe_file_name("..\\evil.jar").is_none());
@@ -620,7 +627,10 @@ mod tests {
         // Same major.minor line, like C# McVersionHelper.TryParseMcVersion soft matching.
         assert!(matches_game_version(&exact, "1.21.4"));
         assert!(!matches_game_version(&exact, "1.20.4"));
-        assert!(!matches_game_version(&modrinth::ModrinthVersion::default(), "1.21.1"));
+        assert!(!matches_game_version(
+            &modrinth::ModrinthVersion::default(),
+            "1.21.1"
+        ));
     }
 
     #[test]

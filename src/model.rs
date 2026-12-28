@@ -426,7 +426,9 @@ pub fn validate_server_name(name: &str) -> Result<(), &'static str> {
     if trimmed.chars().count() > MAX_NAME_LEN {
         return Err("err_name_too_long");
     }
-    if trimmed.chars().any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+    if trimmed
+        .chars()
+        .any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
     {
         return Err("err_name_invalid_chars");
     }
@@ -507,7 +509,10 @@ mod tests {
         let ru: AppConfig = serde_json::from_str(r#"{"Language":"ru"}"#).unwrap();
         assert_eq!(en.language, Language::English);
         assert_eq!(ru.language, Language::Russian);
-        assert_eq!(serde_json::to_string(&Language::Russian).unwrap(), "\"Russian\"");
+        assert_eq!(
+            serde_json::to_string(&Language::Russian).unwrap(),
+            "\"Russian\""
+        );
     }
 
     #[test]

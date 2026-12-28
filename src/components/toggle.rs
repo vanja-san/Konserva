@@ -17,7 +17,11 @@ pub fn toggle(
     pal: &Palette,
     on_change: impl Fn(bool, &ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> Switch {
-    let knob = if value { pal.on_accent } else { pal.text_secondary };
+    let knob = if value {
+        pal.on_accent
+    } else {
+        pal.text_secondary
+    };
     Switch::new(id)
         .checked(value)
         .cursor(gpui::CursorStyle::PointingHand)

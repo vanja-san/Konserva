@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -90,7 +90,11 @@ pub async fn install_server(
     reporter.status("installer_complete", Some(100.0));
     log::info(
         "installer",
-        format!("installed {} for {}", server.loader_type().display_name(), server.name),
+        format!(
+            "installed {} for {}",
+            server.loader_type().display_name(),
+            server.name
+        ),
     );
     Ok(())
 }
@@ -145,6 +149,7 @@ async fn download_range(
     res
 }
 
+/// Returns the URL that succeeded.
 async fn download_first(
     client: &reqwest::Client,
     urls: &[String],
@@ -153,16 +158,41 @@ async fn download_first(
     label: &str,
     reporter: &Reporter,
     cancel: &Arc<AtomicBool>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let mut last_err = String::from("err_download_failed");
     for url in urls {
         match download_range(client, url, dest, range, label, reporter, cancel).await {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Ok(url.clone()),
             Err(e) if e == "err_install_cancelled" => return Err(e),
             Err(e) => last_err = e,
         }
     }
     Err(last_err)
+}
+
+/// Checks an installer jar against the `.sha1` file on its Maven host.
+/// When the host publishes no checksum, the install continues with a warning.
+async fn verify_installer_checksum(
+    client: &reqwest::Client,
+    url: &str,
+    path: &Path,
+) -> Result<(), String> {
+    match api::fetch_maven_sha1(client, url).await {
+        Some(expected) => {
+            if let Err(e) = api::verify_file_sha1(path, &expected, None).await {
+                let _ = tokio::fs::remove_file(path).await;
+                return Err(e);
+            }
+            Ok(())
+        }
+        None => {
+            log::warn(
+                "installer",
+                format!("no SHA-1 published for {url}; installer not verified"),
+            );
+            Ok(())
+        }
+    }
 }
 
 async fn install_vanilla(
@@ -220,10 +250,7 @@ async fn install_paper(
         .as_deref()
         .filter(|v| !v.trim().is_empty())
     {
-        let wanted: String = lv
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect();
+        let wanted: String = lv.chars().take_while(|c| c.is_ascii_digit()).collect();
         builds
             .iter()
             .find(|b| b.id == wanted || b.id == lv.trim())
@@ -231,20 +258,30 @@ async fn install_paper(
     } else {
         None
     }
-    .or_else(|| builds.iter().find(|b| b.channel.eq_ignore_ascii_case("STABLE")).cloned())
+    .or_else(|| {
+        builds
+            .iter()
+            .find(|b| b.channel.eq_ignore_ascii_case("STABLE"))
+            .cloned()
+    })
     .or_else(|| builds.first().cloned())
     .ok_or_else(|| "err_version_not_found".to_string())?;
 
+    let dest = dir.join("server.jar");
     download_range(
         client,
         &chosen.url,
-        &dir.join("server.jar"),
+        &dest,
         (10.0, 95.0),
         "server.jar",
         reporter,
         cancel,
     )
     .await?;
+    if let Err(e) = api::verify_file_sha256(&dest, &chosen.sha256).await {
+        let _ = tokio::fs::remove_file(&dest).await;
+        return Err(e);
+    }
     Ok(())
 }
 
@@ -317,6 +354,7 @@ async fn install_quilt(
         cancel,
     )
     .await?;
+    verify_installer_checksum(client, &installer_url, &installer_path).await?;
 
     let required = java::required_java_major(&server.mc_version);
     let java = java::executable_for_major(config, required);
@@ -413,7 +451,7 @@ async fn install_forge(
     .await?;
     let installer_path = Paths::get().downloads_dir().join("forge-installer.jar");
     let urls = api::forge_installer_urls(&server.mc_version, &version);
-    download_first(
+    let installer_url = download_first(
         client,
         &urls,
         &installer_path,
@@ -423,6 +461,7 @@ async fn install_forge(
         cancel,
     )
     .await?;
+    verify_installer_checksum(client, &installer_url, &installer_path).await?;
 
     let required = java::required_java_major(&server.mc_version);
     let java = java::executable_for_major(config, required);
@@ -512,7 +551,7 @@ async fn install_neoforge(
     .await?;
     let installer_path = Paths::get().downloads_dir().join("neoforge-installer.jar");
     let urls = api::neoforge_installer_urls(&server.mc_version, &version);
-    download_first(
+    let installer_url = download_first(
         client,
         &urls,
         &installer_path,
@@ -522,6 +561,7 @@ async fn install_neoforge(
         cancel,
     )
     .await?;
+    verify_installer_checksum(client, &installer_url, &installer_path).await?;
 
     let required = java::required_java_major(&server.mc_version);
     let java = java::executable_for_major(config, required);
@@ -552,7 +592,11 @@ async fn install_neoforge(
     // Locate win_args.txt (or a universal jar fallback) and persist the launch description.
     let mut args_rel: Option<String> = None;
     for artifact in ["neoforge", "forge"] {
-        let base = dir.join("libraries").join("net").join("neoforged").join(artifact);
+        let base = dir
+            .join("libraries")
+            .join("net")
+            .join("neoforged")
+            .join(artifact);
         if let Some(found) = find_file(&base, |n: &str| n == "win_args.txt")
             && let Ok(rel) = found.strip_prefix(dir)
         {
@@ -565,7 +609,11 @@ async fn install_neoforge(
     } else {
         let mut fallback = None;
         for artifact in ["neoforge", "forge"] {
-            let base = dir.join("libraries").join("net").join("neoforged").join(artifact);
+            let base = dir
+                .join("libraries")
+                .join("net")
+                .join("neoforged")
+                .join(artifact);
             if let Some(found) = find_file(&base, |n: &str| n.ends_with("-universal.jar"))
                 && let Ok(rel) = found.strip_prefix(dir)
             {
@@ -645,7 +693,9 @@ async fn run_java_process(
             }
             Err(e) => {
                 terminate_child(&mut child).await;
-                return Err(format!("err_install_failed|failed to wait for installer: {e}"));
+                return Err(format!(
+                    "err_install_failed|failed to wait for installer: {e}"
+                ));
             }
         }
     };
@@ -711,20 +761,20 @@ async fn wait_for_files_stable(dir: &Path, timeout_secs: u64) {
                 return;
             }
             let all_free = jars.iter().all(|p| {
-                    #[cfg(windows)]
-                    {
-                        use std::os::windows::fs::OpenOptionsExt;
-                        fs::OpenOptions::new()
-                            .read(true)
-                            .share_mode(0)
-                            .open(p)
-                            .is_ok()
-                    }
-                    #[cfg(not(windows))]
-                    {
-                        fs::File::open(p).is_ok()
-                    }
-                });
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    fs::OpenOptions::new()
+                        .read(true)
+                        .share_mode(0)
+                        .open(p)
+                        .is_ok()
+                }
+                #[cfg(not(windows))]
+                {
+                    fs::File::open(p).is_ok()
+                }
+            });
             if all_free {
                 stable += 1;
                 if stable >= 2 {

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, DefiniteLength, Div, ElementId, IntoElement, PathBuilder, Window,
-    canvas, prelude::*, point, px, relative,
+    canvas, point, prelude::*, px, relative,
 };
 
 use crate::theme::Palette;

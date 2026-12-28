@@ -61,7 +61,10 @@ impl ServerSettingsUi {
 }
 
 fn java_label(java: &model::JavaInstallation) -> String {
-    format!("{} · Java {} ({})", java.name, java.major_version, java.version)
+    format!(
+        "{} · Java {} ({})",
+        java.name, java.major_version, java.version
+    )
 }
 
 impl App {
@@ -81,7 +84,10 @@ impl App {
                     "ssetting_restart_delay",
                     self.server_settings_ui.auto_restart_delay.clone(),
                 ),
-                ("ssetting_jvm_args", self.server_settings_ui.jvm_args.clone()),
+                (
+                    "ssetting_jvm_args",
+                    self.server_settings_ui.jvm_args.clone(),
+                ),
             ] {
                 self.queue_input(key, value);
             }
@@ -174,7 +180,12 @@ impl App {
             });
         let footer = footer_bar(
             &pal,
-            div().flex_1().h_full().flex().items_center().child(footer_row),
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .child(footer_row),
         );
 
         // ---------- Content ----------
@@ -235,12 +246,17 @@ impl App {
                 &pal,
                 t(lang, "ssettings_auto_restart_enable"),
                 t(lang, "ssettings_auto_restart_desc"),
-                toggle("ssetting_auto_restart", auto_restart, &pal, move |next, _, _, cx| {
-                    let _ = weak_ar.update(cx, |app, cx| {
-                        app.server_settings_ui.auto_restart = next;
-                        cx.notify();
-                    });
-                }),
+                toggle(
+                    "ssetting_auto_restart",
+                    auto_restart,
+                    &pal,
+                    move |next, _, _, cx| {
+                        let _ = weak_ar.update(cx, |app, cx| {
+                            app.server_settings_ui.auto_restart = next;
+                            cx.notify();
+                        });
+                    },
+                ),
                 false,
             )
             .into_any_element(),
@@ -278,12 +294,17 @@ impl App {
                 &pal,
                 t(lang, "ssettings_mod_backup"),
                 t(lang, "ssettings_mod_backup_desc"),
-                toggle("ssetting_mod_backup", mod_backup, &pal, move |next, _, _, cx| {
-                    let _ = weak_mb.update(cx, |app, cx| {
-                        app.server_settings_ui.mod_backup = next;
-                        cx.notify();
-                    });
-                }),
+                toggle(
+                    "ssetting_mod_backup",
+                    mod_backup,
+                    &pal,
+                    move |next, _, _, cx| {
+                        let _ = weak_mb.update(cx, |app, cx| {
+                            app.server_settings_ui.mod_backup = next;
+                            cx.notify();
+                        });
+                    },
+                ),
                 false,
             )
             .into_any_element(),
@@ -346,19 +367,26 @@ impl App {
         // Java
         let weak_ja = weak.clone();
         let java_auto = self.server_settings_ui.java_auto;
-        let mut java_rows: Vec<AnyElement> = vec![setting_row(
-            &pal,
-            t(lang, "ssettings_java_auto"),
-            t(lang, "ssettings_java_auto_desc"),
-            toggle("ssetting_java_auto", java_auto, &pal, move |next, _, _, cx| {
-                let _ = weak_ja.update(cx, |app, cx| {
-                    app.server_settings_ui.java_auto = next;
-                    cx.notify();
-                });
-            }),
-            false,
-        )
-        .into_any_element()];
+        let mut java_rows: Vec<AnyElement> = vec![
+            setting_row(
+                &pal,
+                t(lang, "ssettings_java_auto"),
+                t(lang, "ssettings_java_auto_desc"),
+                toggle(
+                    "ssetting_java_auto",
+                    java_auto,
+                    &pal,
+                    move |next, _, _, cx| {
+                        let _ = weak_ja.update(cx, |app, cx| {
+                            app.server_settings_ui.java_auto = next;
+                            cx.notify();
+                        });
+                    },
+                ),
+                false,
+            )
+            .into_any_element(),
+        ];
         if !java_auto {
             let mut items: Vec<String> = vec![t(lang, "ssettings_java_default").to_string()];
             let mut ids: Vec<Option<String>> = vec![None];
@@ -431,7 +459,11 @@ impl App {
                             .text_color(pal.text_tertiary)
                             .child(t(lang, "ssettings_jvm_args_desc")),
                     )
-                    .child(div().mt(px(4.0)).child(textarea_field(&jvm_state, &pal, window, cx))),
+                    .child(
+                        div()
+                            .mt(px(4.0))
+                            .child(textarea_field(&jvm_state, &pal, window, cx)),
+                    ),
                 !java_rows.is_empty(),
             )
             .into_any_element(),
@@ -489,12 +521,14 @@ impl App {
                 UpnpCheckKind::Available => "ssettings_upnp_check",
                 UpnpCheckKind::Port => "ssettings_upnp_check_port",
             };
-            check_row = check_row.child(spinner("ssettings_upnp_check", 14.0, &pal)).child(
-                div()
-                    .text_size(px(tokens::CAPTION_SIZE))
-                    .text_color(pal.text_secondary)
-                    .child(t(lang, label)),
-            );
+            check_row = check_row
+                .child(spinner("ssettings_upnp_check", 14.0, &pal))
+                .child(
+                    div()
+                        .text_size(px(tokens::CAPTION_SIZE))
+                        .text_color(pal.text_secondary)
+                        .child(t(lang, label)),
+                );
         }
         let mut upnp_row = card_row(&pal, check_row, true);
         if let Some(note) = upnp_note {
@@ -511,12 +545,17 @@ impl App {
                 &pal,
                 t(lang, "ssettings_upnp_enable"),
                 t(lang, "ssettings_upnp_enable_desc"),
-                toggle("ssetting_upnp", upnp_enabled, &pal, move |next, _, _, cx| {
-                    let _ = weak_upnp.update(cx, |app, cx| {
-                        app.server_settings_ui.enable_upnp = next;
-                        cx.notify();
-                    });
-                }),
+                toggle(
+                    "ssetting_upnp",
+                    upnp_enabled,
+                    &pal,
+                    move |next, _, _, cx| {
+                        let _ = weak_upnp.update(cx, |app, cx| {
+                            app.server_settings_ui.enable_upnp = next;
+                            cx.notify();
+                        });
+                    },
+                ),
                 false,
             )
             .into_any_element(),
@@ -525,7 +564,8 @@ impl App {
 
         rows_all.push(section(&pal, t(lang, "ssettings_general"), general_rows).into_any_element());
         rows_all.push(section(&pal, t(lang, "ssettings_ram"), memory_rows).into_any_element());
-        rows_all.push(section(&pal, t(lang, "ssettings_auto_restart"), auto_rows).into_any_element());
+        rows_all
+            .push(section(&pal, t(lang, "ssettings_auto_restart"), auto_rows).into_any_element());
         rows_all.push(section(&pal, t(lang, "ssettings_mods"), mod_rows).into_any_element());
         rows_all.push(section(&pal, t(lang, "ssettings_java"), java_rows).into_any_element());
         rows_all.push(section(&pal, t(lang, "ssettings_upnp"), upnp_rows).into_any_element());
@@ -556,7 +596,13 @@ impl App {
             .child(footer)
     }
 
-    fn start_upnp_check(&mut self, cx: &mut Context<Self>, server_id: &str, port: u16, kind: UpnpCheckKind) {
+    fn start_upnp_check(
+        &mut self,
+        cx: &mut Context<Self>,
+        server_id: &str,
+        port: u16,
+        kind: UpnpCheckKind,
+    ) {
         self.server_settings_ui.upnp_checking = Some(kind);
         let tx = self.bg_tx.clone();
         let id = server_id.to_string();
@@ -583,8 +629,10 @@ impl App {
                         let Ok(ip) = crate::upnp::external_ip(&gateway) else {
                             return Err("ssettings_upnp_port_unknown".to_string());
                         };
-                        if crate::upnp::tcp_reachable(&format!("{ip}:{port}"), Duration::from_secs(2))
-                        {
+                        if crate::upnp::tcp_reachable(
+                            &format!("{ip}:{port}"),
+                            Duration::from_secs(2),
+                        ) {
                             Ok("ssettings_upnp_port_open".to_string())
                         } else {
                             Err("ssettings_upnp_port_closed".to_string())
@@ -648,7 +696,8 @@ impl App {
             cx.notify();
             return;
         }
-        let (Ok(ram_min), Ok(ram_max)) = (ram_min_text.parse::<u32>(), ram_max_text.parse::<u32>()) else {
+        let (Ok(ram_min), Ok(ram_max)) = (ram_min_text.parse::<u32>(), ram_max_text.parse::<u32>())
+        else {
             fail(self, "err_ram_range");
             cx.notify();
             return;
@@ -673,7 +722,8 @@ impl App {
         let was_upnp = self.servers[idx].settings.enable_upnp;
 
         if self.servers[idx].name != new_name
-            && let Err(key) = crate::server_ops::rename_server(&mut self.servers, server_id, &new_name)
+            && let Err(key) =
+                crate::server_ops::rename_server(&mut self.servers, server_id, &new_name)
         {
             fail(self, key);
             cx.notify();
@@ -719,9 +769,7 @@ impl App {
                     name: server.name.clone(),
                 }
             } else {
-                super::super::UpnpCmd::Delete {
-                    port: server.port,
-                }
+                super::super::UpnpCmd::Delete { port: server.port }
             };
             let _ = self.upnp_tx.send(cmd);
         }

@@ -35,7 +35,10 @@ struct ScrollUi {
 
 impl ScrollUi {
     fn visible(&self, now: Instant) -> bool {
-        self.hovered || self.last_scroll.is_some_and(|t| now.duration_since(t) < BAR_IDLE)
+        self.hovered
+            || self
+                .last_scroll
+                .is_some_and(|t| now.duration_since(t) < BAR_IDLE)
     }
 }
 
@@ -129,7 +132,11 @@ pub fn dropdown(
         .justify_between()
         .gap(px(6.0))
         .rounded(px(tokens::RADIUS_MD))
-        .bg(if open { pal.input_bg_hover } else { pal.input_bg })
+        .bg(if open {
+            pal.input_bg_hover
+        } else {
+            pal.input_bg
+        })
         .border_1()
         .border_color(if open { pal.border_strong } else { pal.border })
         .text_size(px(tokens::BODY_SIZE))
@@ -226,11 +233,7 @@ pub fn dropdown(
                                 } else {
                                     gpui::FontWeight::NORMAL
                                 })
-                                .text_color(if selected {
-                                    pal.accent
-                                } else {
-                                    pal.text
-                                })
+                                .text_color(if selected { pal.accent } else { pal.text })
                                 .when(selected, |d| d.bg(pal.selected))
                                 .hover(move |s| if selected { s } else { s.bg(pal.hover) })
                                 .child(item.clone())

@@ -83,7 +83,9 @@ fn row_id(prefix: &str, server_id: &str, idx: usize) -> &'static str {
     static IDS: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
     let map = IDS.get_or_init(|| Mutex::new(HashMap::new()));
     let key = format!("{prefix}:{server_id}:{idx}");
-    let mut guard = map.lock().unwrap();
+    let mut guard = map
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(id) = guard.get(&key) {
         return id;
     }
@@ -225,8 +227,7 @@ impl App {
         let precomputed: HashMap<String, String> = all_paths
             .iter()
             .filter_map(|p| {
-                mods::map_get_ci(&self.mods_ui.hashes, &path_key(p))
-                    .map(|h| (p.clone(), h.clone()))
+                mods::map_get_ci(&self.mods_ui.hashes, &path_key(p)).map(|h| (p.clone(), h.clone()))
             })
             .collect();
         let tx = self.bg_tx.clone();
@@ -288,10 +289,7 @@ impl App {
                 } else {
                     Err("mods_update_not_supported".to_string())
                 };
-                let _ = tx.send(BgMsg::ModsChecked {
-                    server_id,
-                    result,
-                });
+                let _ = tx.send(BgMsg::ModsChecked { server_id, result });
             }
         });
     }
@@ -462,7 +460,10 @@ impl App {
             if let Err(e) = std::fs::create_dir_all(&dir) {
                 crate::log::warn(
                     "mods",
-                    format!("failed to create mod backup folder '{}': {e}", dir.display()),
+                    format!(
+                        "failed to create mod backup folder '{}': {e}",
+                        dir.display()
+                    ),
                 );
             }
             dir
@@ -661,8 +662,11 @@ impl App {
         };
         if was_all {
             self.mods_ui.updates.clear();
-            self.mods_ui.status_text =
-                t_fmt(self.lang, "mods_update_complete", &[&success_count.to_string()]);
+            self.mods_ui.status_text = t_fmt(
+                self.lang,
+                "mods_update_complete",
+                &[&success_count.to_string()],
+            );
             let now = self.now();
             self.mods_ui.update_all_ok_until = now + 1.2;
         } else {
@@ -693,9 +697,7 @@ impl App {
                     .cloned()
                 {
                     self.scan_mods_folder(&server);
-                    self.mods_ui
-                        .updates
-                        .remove(&clean_key(&pending.file_name));
+                    self.mods_ui.updates.remove(&clean_key(&pending.file_name));
                     self.save_mods_cache(&pending.server_id, false);
                 }
             }
@@ -748,10 +750,7 @@ impl App {
                 }
             }
             Err(e) => {
-                crate::log::warn(
-                    "mods",
-                    format!("failed to toggle {}: {e}", item.file_path),
-                );
+                crate::log::warn("mods", format!("failed to toggle {}: {e}", item.file_path));
                 let key = if is_plugin {
                     "plugin_toggle_error"
                 } else {
@@ -839,15 +838,20 @@ impl App {
             .flex()
             .items_center()
             .gap(px(tokens::SPACE_2))
-            .child(
-                crate::icons::icon(list_icon, 20.0, pal.text_secondary, 1.8).into_any_element(),
-            )
+            .child(crate::icons::icon(list_icon, 20.0, pal.text_secondary, 1.8).into_any_element())
             .child(
                 div()
                     .text_size(px(tokens::HEADING_SIZE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal.text)
-                    .child(t(lang, if is_plugin { "plugins_list" } else { "mods_list" })),
+                    .child(t(
+                        lang,
+                        if is_plugin {
+                            "plugins_list"
+                        } else {
+                            "mods_list"
+                        },
+                    )),
             );
         if !items.is_empty() {
             left = left.child(
@@ -906,7 +910,8 @@ impl App {
                             .map(|s| s.loader_type() == ModLoaderType::Paper)
                             .unwrap_or(false);
                         if folder_dir.is_dir() {
-                            if crate::server_ops::open_folder(&folder_dir.to_string_lossy()).is_err()
+                            if crate::server_ops::open_folder(&folder_dir.to_string_lossy())
+                                .is_err()
                             {
                                 let msg = t(app.lang, "err_open_folder");
                                 app.push_toast(cx, ToastKind::Error, msg);
@@ -957,7 +962,8 @@ impl App {
                             return;
                         }
                         mods::toggle_all(&items);
-                        if let Some(server) = app.servers.iter().find(|s| s.id == server_id).cloned()
+                        if let Some(server) =
+                            app.servers.iter().find(|s| s.id == server_id).cloned()
                         {
                             app.scan_mods_folder(&server);
                             app.save_mods_cache(&server.id, false);
@@ -996,7 +1002,8 @@ impl App {
                             return;
                         }
                         mods::toggle_all(&items);
-                        if let Some(server) = app.servers.iter().find(|s| s.id == server_id).cloned()
+                        if let Some(server) =
+                            app.servers.iter().find(|s| s.id == server_id).cloned()
                         {
                             app.scan_mods_folder(&server);
                             app.save_mods_cache(&server.id, false);
@@ -1019,8 +1026,13 @@ impl App {
                             .items_center()
                             .justify_center()
                             .child(
-                                crate::icons::icon(Icon::Check, tokens::ICON_SIZE, pal.success, 2.0)
-                                    .into_any_element(),
+                                crate::icons::icon(
+                                    Icon::Check,
+                                    tokens::ICON_SIZE,
+                                    pal.success,
+                                    2.0,
+                                )
+                                .into_any_element(),
                             ),
                     );
                 } else if !updates.is_empty() {
@@ -1074,8 +1086,13 @@ impl App {
                             .items_center()
                             .justify_center()
                             .child(
-                                crate::icons::icon(Icon::Check, tokens::ICON_SIZE, pal.success, 2.0)
-                                    .into_any_element(),
+                                crate::icons::icon(
+                                    Icon::Check,
+                                    tokens::ICON_SIZE,
+                                    pal.success,
+                                    2.0,
+                                )
+                                .into_any_element(),
                             ),
                     );
                 } else {
@@ -1334,8 +1351,7 @@ impl App {
                     );
                 }
                 if show_update {
-                    let item_updating =
-                        self.mods_ui.updating_key.as_deref() == Some(key.as_str());
+                    let item_updating = self.mods_ui.updating_key.as_deref() == Some(key.as_str());
                     let update_tip = update
                         .as_ref()
                         .map(|u| format!("{} v{}", t(lang, "mods_update_to"), u.latest_version))
@@ -1374,22 +1390,14 @@ impl App {
                     let weak_toggle = weak.clone();
                     let fpath = item.file_path.clone();
                     let id = row_id("mod_toggle", &server_id, idx);
-                    let toggle_tip = t(
-                        lang,
-                        if item.enabled { "disable" } else { "enable" },
-                    );
+                    let toggle_tip = t(lang, if item.enabled { "disable" } else { "enable" });
                     right = right.child(
-                        toggle(
-                            id,
-                            item.enabled,
-                            &pal,
-                            move |_next, _, _, cx| {
-                                let fpath = fpath.clone();
-                                let _ = weak_toggle.update(cx, |app, cx| {
-                                    app.mods_toggle_item(cx, &fpath);
-                                });
-                            },
-                        )
+                        toggle(id, item.enabled, &pal, move |_next, _, _, cx| {
+                            let fpath = fpath.clone();
+                            let _ = weak_toggle.update(cx, |app, cx| {
+                                app.mods_toggle_item(cx, &fpath);
+                            });
+                        })
                         .tooltip(tooltip(toggle_tip, &pal)),
                     );
                 }

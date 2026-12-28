@@ -43,5 +43,11 @@ pub fn tooltip(
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text = text.into();
     let pal = *pal;
-    move |_, cx| cx.new(|_| TooltipCard { text: text.clone(), pal }).into()
+    move |_, cx| {
+        cx.new(|_| TooltipCard {
+            text: text.clone(),
+            pal,
+        })
+        .into()
+    }
 }

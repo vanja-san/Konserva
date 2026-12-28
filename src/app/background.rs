@@ -27,7 +27,8 @@ pub(super) fn spawn_upnp_worker(
                         Ok(line) => crate::log::info("upnp", line),
                         Err(e) => {
                             crate::log::warn("upnp", format!("port forward failed: {e}"));
-                            let _ = tx.send(BgMsg::UpnpTaskFailed(format!("port forward failed: {e}")));
+                            let _ =
+                                tx.send(BgMsg::UpnpTaskFailed(format!("port forward failed: {e}")));
                         }
                     }
                 }
@@ -42,7 +43,8 @@ pub(super) fn spawn_upnp_worker(
                         Ok(line) => crate::log::info("upnp", line),
                         Err(e) => {
                             crate::log::warn("upnp", format!("remove mapping failed: {e}"));
-                            let _ = tx.send(BgMsg::UpnpTaskFailed(format!("remove mapping failed: {e}")));
+                            let _ = tx
+                                .send(BgMsg::UpnpTaskFailed(format!("remove mapping failed: {e}")));
                         }
                     }
                 }
@@ -179,8 +181,7 @@ impl App {
                 match kind {
                     crate::events::FolderPickKind::ImportServer => self.start_import(path, cx),
                     crate::events::FolderPickKind::CreateServer => {
-                        self.create_form.custom_parent =
-                            Some(path.to_string_lossy().to_string());
+                        self.create_form.custom_parent = Some(path.to_string_lossy().to_string());
                         self.create_form.error = None;
                     }
                 }
@@ -278,10 +279,7 @@ impl App {
     fn on_update_applied(&mut self, cx: &mut Context<Self>, result: Result<(), String>) {
         match result {
             Ok(()) => {
-                self.update_applying = Some((
-                    100.0,
-                    t(self.lang, "update_restarting").to_string(),
-                ));
+                self.update_applying = Some((100.0, t(self.lang, "update_restarting").to_string()));
                 self.exiting = true;
                 self.processes.shutdown_all();
                 self.want_close = true;
@@ -303,9 +301,9 @@ impl App {
         code: Option<i32>,
         error_lines: &[String],
     ) {
-        let Some((manual, had_error)) = self
-            .processes
-            .handle_exited(id, pid, code, error_lines, self.lang)
+        let Some((manual, had_error)) =
+            self.processes
+                .handle_exited(id, pid, code, error_lines, self.lang)
         else {
             return;
         };
@@ -371,9 +369,7 @@ impl App {
         if let Some(server) = self.servers.iter().find(|s| s.id == id).cloned()
             && server.settings.enable_upnp
         {
-            let _ = self.upnp_tx.send(UpnpCmd::Delete {
-                port: server.port,
-            });
+            let _ = self.upnp_tx.send(UpnpCmd::Delete { port: server.port });
         }
     }
 

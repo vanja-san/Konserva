@@ -17,11 +17,19 @@ fn shell_id(name: &'static str, id: EntityId) -> ElementId {
 }
 
 fn focused_input(state: &Entity<InputState>, window: &Window, cx: &App) -> bool {
-    state.read(cx).presentation().focus_handle().is_focused(window)
+    state
+        .read(cx)
+        .presentation()
+        .focus_handle()
+        .is_focused(window)
 }
 
 fn focused_textarea(state: &Entity<TextareaState>, window: &Window, cx: &App) -> bool {
-    state.read(cx).presentation().focus_handle().is_focused(window)
+    state
+        .read(cx)
+        .presentation()
+        .focus_handle()
+        .is_focused(window)
 }
 
 /// Single-line field shell. The caller sizes it (`.w(px(..))` / `.flex_1()`).
@@ -48,7 +56,11 @@ pub fn input_field(
         .text_color(pal.text)
         .hover(move |s| {
             let s = s.bg(pal.input_bg_hover);
-            if focused { s } else { s.border_color(pal.border_strong) }
+            if focused {
+                s
+            } else {
+                s.border_color(pal.border_strong)
+            }
         })
         .child(Input::new(state))
 }
@@ -93,7 +105,11 @@ pub fn search_field(
         .text_color(pal.text)
         .hover(move |s| {
             let s = s.bg(pal.input_bg_hover);
-            if focused { s } else { s.border_color(pal.border_strong) }
+            if focused {
+                s
+            } else {
+                s.border_color(pal.border_strong)
+            }
         })
         .child(
             div()
@@ -121,7 +137,9 @@ pub fn search_field(
                     .cursor(gpui::CursorStyle::PointingHand)
                     .hover(move |s| s.bg(pal.hover))
                     .on_click(on_clear)
-                    .child(icons::icon(Icon::Close, 12.0, pal.text_secondary, 1.8).into_any_element()),
+                    .child(
+                        icons::icon(Icon::Close, 12.0, pal.text_secondary, 1.8).into_any_element(),
+                    ),
             )
         })
         .child(Input::new(state))
@@ -150,7 +168,11 @@ pub fn textarea_field(
         .text_size(px(12.0))
         .text_color(pal.text)
         .hover(move |s| {
-            if focused { s } else { s.border_color(pal.border_strong) }
+            if focused {
+                s
+            } else {
+                s.border_color(pal.border_strong)
+            }
         })
         .child(Textarea::new(state))
 }

@@ -62,7 +62,12 @@ impl Note {
 
 impl App {
     /// Routes text-field changes to the screen that owns the field.
-    pub(crate) fn on_screen_input_change(&mut self, key: &str, value: String, cx: &mut Context<Self>) {
+    pub(crate) fn on_screen_input_change(
+        &mut self,
+        key: &str,
+        value: String,
+        cx: &mut Context<Self>,
+    ) {
         match key {
             "console_command" | "rename_input" => {}
             "create_name" => self.create_form.name = value,
@@ -95,7 +100,12 @@ impl App {
     }
 
     /// Routes Enter presses in text fields.
-    pub(crate) fn on_screen_input_enter(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_screen_input_enter(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match key {
             "console_command" => {
                 if let Screen::ServerDetail(id) = self.screen.clone()
@@ -198,10 +208,7 @@ impl App {
                             && let Err(e) = std::fs::remove_dir_all(&dir)
                         {
                             ok = false;
-                            crate::log::warn(
-                                "server",
-                                format!("failed to clear backups: {e}"),
-                            );
+                            crate::log::warn("server", format!("failed to clear backups: {e}"));
                         }
                     }
                     let now = app.now();
@@ -269,7 +276,11 @@ impl App {
                     if crate::java::remove_java(&mut app.config, &id) {
                         app.save_config_with_toast(cx);
                     } else {
-                        app.push_toast(cx, ToastKind::Error, t(app.lang, "settings_java_delete_failed"));
+                        app.push_toast(
+                            cx,
+                            ToastKind::Error,
+                            t(app.lang, "settings_java_delete_failed"),
+                        );
                     }
                     cx.notify();
                 });
@@ -441,9 +452,10 @@ impl App {
             } else {
                 t(lang, "delete_mod_confirm")
             };
-            let message = template
-                .replacen("{}", &pending.name, 1)
-                .replacen("{}", &pending.file_name, 1);
+            let message =
+                template
+                    .replacen("{}", &pending.name, 1)
+                    .replacen("{}", &pending.file_name, 1);
             let weak_confirm = cx.entity().downgrade();
             let weak_cancel = cx.entity().downgrade();
             let confirm = button(
@@ -497,48 +509,48 @@ impl App {
         let pal = self.palette;
         let edge = pal.edge();
         let card = div()
-                    .w(px(crate::components::tokens::DIALOG_WIDTH))
+            .w(px(crate::components::tokens::DIALOG_WIDTH))
+            .flex()
+            .flex_col()
+            .rounded(px(crate::components::tokens::RADIUS_LG))
+            .bg(pal.popup_bg)
+            .border_1()
+            .border_color(edge)
+            .shadow_lg()
+            .child(
+                div()
+                    .px(px(crate::components::tokens::SPACE_5))
+                    .pt(px(crate::components::tokens::SPACE_5))
+                    .pb(px(crate::components::tokens::SPACE_5))
                     .flex()
                     .flex_col()
-                    .rounded(px(crate::components::tokens::RADIUS_LG))
-                    .bg(pal.popup_bg)
-                    .border_1()
-                    .border_color(edge)
-                    .shadow_lg()
                     .child(
                         div()
-                            .px(px(crate::components::tokens::SPACE_5))
-                            .pt(px(crate::components::tokens::SPACE_5))
-                            .pb(px(crate::components::tokens::SPACE_5))
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_size(px(crate::components::tokens::DISPLAY_SIZE))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(pal.text)
-                                    .child(title.to_string()),
-                            )
-                            .child(
-                                div()
-                                    .mt(px(crate::components::tokens::SPACE_2))
-                                    .text_size(px(crate::components::tokens::SUBHEADING_SIZE))
-                                    .text_color(pal.text_secondary)
-                                    .child(message.to_string()),
-                            ),
+                            .text_size(px(crate::components::tokens::DISPLAY_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(pal.text)
+                            .child(title.to_string()),
                     )
                     .child(
                         div()
-                            .w_full()
-                            .px(px(crate::components::tokens::SPACE_5))
-                            .pb(px(crate::components::tokens::SPACE_5))
-                            .flex()
-                            .gap(px(crate::components::tokens::SPACE_2))
-                            .when_some(cancel, |row, cancel| {
-                                row.child(div().flex_1().flex_col().child(cancel))
-                            })
-                            .child(div().flex_1().flex_col().child(confirm)),
-                    );
+                            .mt(px(crate::components::tokens::SPACE_2))
+                            .text_size(px(crate::components::tokens::SUBHEADING_SIZE))
+                            .text_color(pal.text_secondary)
+                            .child(message.to_string()),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .px(px(crate::components::tokens::SPACE_5))
+                    .pb(px(crate::components::tokens::SPACE_5))
+                    .flex()
+                    .gap(px(crate::components::tokens::SPACE_2))
+                    .when_some(cancel, |row, cancel| {
+                        row.child(div().flex_1().flex_col().child(cancel))
+                    })
+                    .child(div().flex_1().flex_col().child(confirm)),
+            );
         div()
             .absolute()
             .inset_0()
@@ -585,7 +597,12 @@ impl App {
                 if self.screen == Screen::ServerDetail(id.clone()) {
                     self.screen = Screen::Servers;
                 }
-                if self.renaming.as_ref().map(|(rid, _)| rid == &id).unwrap_or(false) {
+                if self
+                    .renaming
+                    .as_ref()
+                    .map(|(rid, _)| rid == &id)
+                    .unwrap_or(false)
+                {
                     self.renaming = None;
                 }
             }
@@ -598,4 +615,3 @@ impl App {
         cx.notify();
     }
 }
-

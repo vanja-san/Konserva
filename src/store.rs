@@ -9,28 +9,44 @@ use crate::log;
 use crate::model::{AppConfig, Server};
 use crate::paths::Paths;
 
-/// Writes JSON atomically: `<file>.tmp` -> copy current to `<file>.bak` -> rename.
-pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+/// Writes `text` atomically: `<file>.tmp` -> flush to disk -> rename over `<file>`.
+/// Rename is retried briefly: on Windows an antivirus scan can lock the target.
+pub fn write_text_atomic(path: &Path, text: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let text = serde_json::to_string_pretty(value)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let tmp = with_suffix(path, ".tmp");
-    let bak = with_suffix(path, ".bak");
-
     {
         use std::io::Write;
         let mut file = fs::File::create(&tmp)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
     }
+    let mut last_err = None;
+    for attempt in 0..5 {
+        match fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                if attempt < 4 {
+                    std::thread::sleep(std::time::Duration::from_millis(25 * (attempt + 1)));
+                }
+            }
+        }
+    }
+    let _ = fs::remove_file(&tmp);
+    Err(last_err.unwrap_or_else(|| io::Error::other("rename failed")))
+}
 
+/// Writes JSON atomically: `<file>.tmp` -> copy current to `<file>.bak` -> rename.
+pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    let text = serde_json::to_string_pretty(value)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let bak = with_suffix(path, ".bak");
     if path.exists() {
         let _ = fs::copy(path, &bak);
     }
-    fs::rename(&tmp, path)?;
-    Ok(())
+    write_text_atomic(path, &text)
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> std::path::PathBuf {
@@ -68,9 +84,15 @@ pub fn read_json_with_backup<T: DeserializeOwned + Default>(path: &Path, module:
                 }
                 return value;
             }
-            Err(e) => log::warn(module, format!("failed to parse backup {}: {e}", bak.display())),
+            Err(e) => log::warn(
+                module,
+                format!("failed to parse backup {}: {e}", bak.display()),
+            ),
         },
-        Err(e) => log::warn(module, format!("failed to read backup {}: {e}", bak.display())),
+        Err(e) => log::warn(
+            module,
+            format!("failed to read backup {}: {e}", bak.display()),
+        ),
     }
     T::default()
 }

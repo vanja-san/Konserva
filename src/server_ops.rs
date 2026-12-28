@@ -12,7 +12,8 @@ use crate::store;
 fn same_path(a: &str, b: &str) -> bool {
     let a = a.replace('/', "\\");
     let b = b.replace('/', "\\");
-    a.trim_end_matches('\\').eq_ignore_ascii_case(b.trim_end_matches('\\'))
+    a.trim_end_matches('\\')
+        .eq_ignore_ascii_case(b.trim_end_matches('\\'))
 }
 
 /// Validates name rules and rejects a name already used by another server.
@@ -23,9 +24,10 @@ pub fn check_new_name(
 ) -> Result<(), &'static str> {
     validate_server_name(name)?;
     let lower = name.trim().to_lowercase();
-    if servers.iter().any(|s| {
-        Some(s.id.as_str()) != exclude_id && s.name.trim().to_lowercase() == lower
-    }) {
+    if servers
+        .iter()
+        .any(|s| Some(s.id.as_str()) != exclude_id && s.name.trim().to_lowercase() == lower)
+    {
         return Err("err_duplicate_name");
     }
     Ok(())
@@ -66,7 +68,10 @@ pub fn create_server(
         return Err("err_folder_exists");
     }
     if let Err(e) = fs::create_dir_all(&folder) {
-        log::error("server_ops", format!("failed to create {}: {e}", folder.display()));
+        log::error(
+            "server_ops",
+            format!("failed to create {}: {e}", folder.display()),
+        );
         return Err("err_folder_create");
     }
 
@@ -89,7 +94,10 @@ pub fn create_server(
         let _ = fs::remove_dir_all(&folder);
         return Err("err_save_servers");
     }
-    log::info("server_ops", format!("created server '{}' at {}", name, folder.display()));
+    log::info(
+        "server_ops",
+        format!("created server '{}' at {}", name, folder.display()),
+    );
     Ok(server)
 }
 
@@ -140,10 +148,7 @@ fn remove_failed_install_folder(folder: &Path, inside_servers: bool) {
 
 /// Removes the server entry and its folder. Returns the kept folder path when
 /// it lies outside `servers\` so the UI can notify the user.
-pub fn delete_server(
-    servers: &mut Vec<Server>,
-    id: &str,
-) -> Result<Option<PathBuf>, &'static str> {
+pub fn delete_server(servers: &mut Vec<Server>, id: &str) -> Result<Option<PathBuf>, &'static str> {
     let Some(idx) = servers.iter().position(|s| s.id == id) else {
         return Err("err_server_not_found");
     };
@@ -160,14 +165,20 @@ pub fn delete_server(
         if folder.exists()
             && let Err(e) = fs::remove_dir_all(&folder)
         {
-            log::warn("server_ops", format!("failed to delete {}: {e}", folder.display()));
+            log::warn(
+                "server_ops",
+                format!("failed to delete {}: {e}", folder.display()),
+            );
         }
         log::info("server_ops", format!("deleted server {id}"));
         return Ok(None);
     }
     log::warn(
         "server_ops",
-        format!("skipping folder removal outside servers dir: {}", folder.display()),
+        format!(
+            "skipping folder removal outside servers dir: {}",
+            folder.display()
+        ),
     );
     log::info("server_ops", format!("deleted server {id}"));
     Ok(folder.exists().then_some(folder))
@@ -207,7 +218,11 @@ pub fn rename_server(
             if let Err(e) = fs::rename(old, &new_path) {
                 log::error(
                     "server_ops",
-                    format!("failed to rename {} -> {}: {e}", old.display(), new_path.display()),
+                    format!(
+                        "failed to rename {} -> {}: {e}",
+                        old.display(),
+                        new_path.display()
+                    ),
                 );
                 return Err("err_folder_rename");
             }
@@ -238,7 +253,10 @@ pub fn rename_server(
 }
 
 pub fn open_folder(path: &str) -> std::io::Result<()> {
-    std::process::Command::new("explorer.exe").arg(path).spawn().map(|_| ())
+    std::process::Command::new("explorer.exe")
+        .arg(path)
+        .spawn()
+        .map(|_| ())
 }
 
 fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
@@ -298,7 +316,10 @@ pub fn import_server(servers: &[Server], source: &Path) -> Result<Server, &'stat
 
     let mut server = Server::new(&name, target_str, &mc_version, loader);
     server.id = model::new_server_id(servers);
-    log::info("server_ops", format!("imported '{}' from {}", name, source.display()));
+    log::info(
+        "server_ops",
+        format!("imported '{}' from {}", name, source.display()),
+    );
     Ok(server)
 }
 
@@ -318,7 +339,10 @@ mod tests {
     #[test]
     fn duplicate_name_is_case_insensitive() {
         let list = vec![srv("a", "FancyWorld", "C:\\x\\FancyWorld")];
-        assert_eq!(check_new_name(&list, "fancyworld", None), Err("err_duplicate_name"));
+        assert_eq!(
+            check_new_name(&list, "fancyworld", None),
+            Err("err_duplicate_name")
+        );
         assert!(check_new_name(&list, "Other", None).is_ok());
         // Renaming the same server keeps its own name valid.
         assert!(check_new_name(&list, "FancyWorld", Some("a")).is_ok());

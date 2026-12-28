@@ -61,7 +61,9 @@ fn status_text(lang: Lang, status: &PropStatus) -> (String, StatusTone) {
 fn static_id(prefix: &str, key: &'static str) -> &'static str {
     static IDS: OnceLock<Mutex<HashMap<&'static str, &'static str>>> = OnceLock::new();
     let map = IDS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut guard = map.lock().unwrap();
+    let mut guard = map
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(id) = guard.get(key) {
         return id;
     }
@@ -75,26 +77,26 @@ pub(super) fn prop_input_key(field_key: &str) -> String {
 }
 
 impl App {
-/// Pushes every edit field of the loaded document into the text editors.
-fn queue_all_prop_inputs(&mut self) {
-    let Some(doc) = self.properties.doc.as_ref() else {
-        return;
-    };
-    let mut updates = Vec::new();
-    for sec in properties::sections() {
-        for field in sec.fields {
-            match field.kind {
-                FieldKind::Text | FieldKind::Int => {
-                    updates.push((prop_input_key(field.key), doc.value(field)));
+    /// Pushes every edit field of the loaded document into the text editors.
+    fn queue_all_prop_inputs(&mut self) {
+        let Some(doc) = self.properties.doc.as_ref() else {
+            return;
+        };
+        let mut updates = Vec::new();
+        for sec in properties::sections() {
+            for field in sec.fields {
+                match field.kind {
+                    FieldKind::Text | FieldKind::Int => {
+                        updates.push((prop_input_key(field.key), doc.value(field)));
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
+        for (key, value) in updates {
+            self.queue_input(&key, value);
+        }
     }
-    for (key, value) in updates {
-        self.queue_input(&key, value);
-    }
-}
 
     pub(crate) fn load_properties(&mut self, server_id: &str, status: Option<PropStatus>) {
         let Some(server) = self.servers.iter().find(|s| s.id == server_id) else {
@@ -133,7 +135,11 @@ fn queue_all_prop_inputs(&mut self) {
         }
         let pal = self.palette;
         let lang = self.lang;
-        let status = self.properties.status.as_ref().map(|s| status_text(lang, s));
+        let status = self
+            .properties
+            .status
+            .as_ref()
+            .map(|s| status_text(lang, s));
         let weak = cx.entity().downgrade();
 
         let missing_dir = self
@@ -304,11 +310,13 @@ fn queue_all_prop_inputs(&mut self) {
                     FieldKind::Text | FieldKind::Int => {
                         let key = prop_input_key(field.key);
                         let state = self.input(&key, &value, "", window, cx);
-                        input_field(&state, &pal, window, cx).w(px(200.0)).into_any_element()
+                        input_field(&state, &pal, window, cx)
+                            .w(px(200.0))
+                            .into_any_element()
                     }
                     FieldKind::Bool => {
-                        let flag = properties::parse_bool(&value)
-                            .unwrap_or(field.default == "true");
+                        let flag =
+                            properties::parse_bool(&value).unwrap_or(field.default == "true");
                         let weak_toggle = weak.clone();
                         let field_key: &'static str = field.key;
                         let field_default: &'static str = field.default;
@@ -319,11 +327,7 @@ fn queue_all_prop_inputs(&mut self) {
                             move |next, _, _, cx| {
                                 let _ = weak_toggle.update(cx, |app, cx| {
                                     if let Some(doc) = app.properties.doc.as_mut() {
-                                        let v = if next {
-                                            "true"
-                                        } else {
-                                            "false"
-                                        };
+                                        let v = if next { "true" } else { "false" };
                                         let _ = field_default;
                                         doc.set_value(field_key, v.to_string());
                                         app.properties.dirty = true;
@@ -335,8 +339,10 @@ fn queue_all_prop_inputs(&mut self) {
                         .into_any_element()
                     }
                     FieldKind::Enum(options) => {
-                        let mut labels: Vec<String> =
-                            options.iter().map(|o| t(lang, o.label_key).to_string()).collect();
+                        let mut labels: Vec<String> = options
+                            .iter()
+                            .map(|o| t(lang, o.label_key).to_string())
+                            .collect();
                         let mut values: Vec<String> =
                             options.iter().map(|o| o.value.to_string()).collect();
                         if !value.is_empty()
@@ -345,7 +351,8 @@ fn queue_all_prop_inputs(&mut self) {
                             values.push(value.clone());
                             labels.push(value.clone());
                         }
-                        let current_idx = values.iter().position(|v| v.eq_ignore_ascii_case(&value));
+                        let current_idx =
+                            values.iter().position(|v| v.eq_ignore_ascii_case(&value));
                         if values.len() == 2 && current_idx.is_some() {
                             let items: Vec<Segment> =
                                 labels.iter().map(|l| Segment::text(l.clone())).collect();

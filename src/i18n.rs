@@ -20,9 +20,7 @@ impl Lang {
 pub fn system_lang() -> Lang {
     #[cfg(windows)]
     {
-        let langid = unsafe {
-            windows_sys::Win32::Globalization::GetUserDefaultUILanguage()
-        };
+        let langid = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
         if (langid & 0x3FF) == 0x19 {
             return Lang::Ru;
         }
@@ -156,10 +154,22 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Folder already exists: choose another name",
             "Папка уже существует: выберите другое имя",
         ),
-        "err_folder_create" => ("Failed to create server folder", "Не удалось создать папку сервера"),
-        "err_folder_delete" => ("Failed to delete server folder", "Не удалось удалить папку сервера"),
-        "err_folder_rename" => ("Failed to rename server folder", "Не удалось переименовать папку сервера"),
-        "err_save_servers" => ("Failed to save servers list", "Не удалось сохранить список серверов"),
+        "err_folder_create" => (
+            "Failed to create server folder",
+            "Не удалось создать папку сервера",
+        ),
+        "err_folder_delete" => (
+            "Failed to delete server folder",
+            "Не удалось удалить папку сервера",
+        ),
+        "err_folder_rename" => (
+            "Failed to rename server folder",
+            "Не удалось переименовать папку сервера",
+        ),
+        "err_save_servers" => (
+            "Failed to save servers list",
+            "Не удалось сохранить список серверов",
+        ),
         "err_save_config" => ("Failed to save settings", "Не удалось сохранить настройки"),
         "err_server_not_found" => ("Server not found", "Сервер не найден"),
         "err_invalid_version" => ("Invalid Minecraft version", "Некорректная версия Minecraft"),
@@ -188,18 +198,12 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Network error. Check your internet connection",
             "Ошибка сети. Проверьте подключение к интернету",
         ),
-        "err_server_response" => (
-            "Invalid response from server",
-            "Некорректный ответ сервера",
-        ),
+        "err_server_response" => ("Invalid response from server", "Некорректный ответ сервера"),
         "err_download_too_large" => (
             "Download exceeds the size limit",
             "Файл превышает допустимый размер",
         ),
-        "err_download_corrupt" => (
-            "Downloaded file is corrupted",
-            "Скачанный файл повреждён",
-        ),
+        "err_download_corrupt" => ("Downloaded file is corrupted", "Скачанный файл повреждён"),
         "err_install_files" => (
             "Failed to write server files",
             "Не удалось записать файлы сервера",
@@ -208,12 +212,18 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Installation failed. See logs for details",
             "Ошибка установки. Подробности в журнале",
         ),
-        "err_import_not_folder" => ("Selected path is not a folder", "Выбранный путь не является папкой"),
+        "err_import_not_folder" => (
+            "Selected path is not a folder",
+            "Выбранный путь не является папкой",
+        ),
         "err_version_not_detected" => (
             "Could not detect Minecraft version in the folder",
             "Не удалось определить версию Minecraft в папке",
         ),
-        "err_import_copy" => ("Failed to copy server files", "Не удалось скопировать файлы сервера"),
+        "err_import_copy" => (
+            "Failed to copy server files",
+            "Не удалось скопировать файлы сервера",
+        ),
         "err_import_failed" => ("Failed to import server", "Не удалось импортировать сервер"),
         "server_installed" => ("Server installed", "Сервер установлен"),
         "select_version" => ("Select version", "Выберите версию"),
@@ -248,10 +258,7 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Java {} is required for Minecraft {}, but Java {} ({}) was found",
             "Требуется Java {} для Minecraft {}, но найдена Java {} ({})",
         ),
-        "err_port_in_use" => (
-            "Port is already in use",
-            "Порт уже используется",
-        ),
+        "err_port_in_use" => ("Port is already in use", "Порт уже используется"),
         "log_server_starting" => ("Starting server {}...", "Запуск сервера {}..."),
         "log_server_info" => (
             "ID: {} | Loader: {} | Loader version: {} | MC: {}",
@@ -287,10 +294,9 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Server did not stop in time; forcing termination",
             "Сервер не остановился вовремя; принудительное завершение",
         ),
-        "log_server_stopped_success" => (
-            "Server stopped successfully",
-            "Сервер успешно остановлен",
-        ),
+        "log_server_stopped_success" => {
+            ("Server stopped successfully", "Сервер успешно остановлен")
+        }
         "log_server_exited" => (
             "Server process exited with code {}",
             "Процесс сервера завершился с кодом {}",
@@ -311,10 +317,7 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "This may indicate a configuration problem",
             "Это может указывать на проблему в конфигурации",
         ),
-        "log_memory_problem" => (
-            "or insufficient memory",
-            "или недостаток памяти",
-        ),
+        "log_memory_problem" => ("or insufficient memory", "или недостаток памяти"),
         // server.properties editor
         "prop_general" => ("General", "Общие"),
         "prop_gamemode" => ("Game Mode", "Режим игры"),
@@ -332,32 +335,56 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "prop_text_filtering" => ("Text Filtering", "Фильтрация текста"),
 
         "prop_server_port" => ("Server Port", "Порт сервера"),
-        "prop_server_port_desc" => ("Game port (forward on router)", "Игровой порт (пробросьте на роутере)"),
+        "prop_server_port_desc" => (
+            "Game port (forward on router)",
+            "Игровой порт (пробросьте на роутере)",
+        ),
         "prop_server_ip" => ("Server IP", "IP сервера"),
         "prop_server_ip_desc" => ("Blank = all interfaces", "Пусто = все интерфейсы"),
         "prop_max_players" => ("Max Players", "Макс. игроков"),
-        "prop_max_players_desc" => ("Maximum concurrent players", "Максимум одновременных игроков"),
+        "prop_max_players_desc" => (
+            "Maximum concurrent players",
+            "Максимум одновременных игроков",
+        ),
         "prop_view_distance" => ("View Distance", "Дальность прорисовки"),
-        "prop_view_distance_desc" => ("Client chunk render distance", "Дальность загрузки чанков у клиента"),
+        "prop_view_distance_desc" => (
+            "Client chunk render distance",
+            "Дальность загрузки чанков у клиента",
+        ),
         "prop_simulation_distance" => ("Simulation Distance", "Дистанция симуляции"),
-        "prop_simulation_distance_desc" => ("Entity and world update distance", "Дистанция обновления сущностей и мира"),
+        "prop_simulation_distance_desc" => (
+            "Entity and world update distance",
+            "Дистанция обновления сущностей и мира",
+        ),
         "prop_pause_when_empty_seconds" => ("Pause When Empty", "Пауза без игроков"),
         "prop_pause_when_empty_seconds_desc" => (
             "Pause ticks when no players are online",
             "Останавливать тики, когда нет игроков",
         ),
         "prop_motd" => ("MOTD", "MOTD"),
-        "prop_motd_desc" => ("Message shown in the server list", "Сообщение в списке серверов"),
+        "prop_motd_desc" => (
+            "Message shown in the server list",
+            "Сообщение в списке серверов",
+        ),
         "prop_enable_status" => ("Enable Status", "Статус сервера"),
-        "prop_enable_status_desc" => ("Respond to server list pings", "Отвечать на запросы списка серверов"),
+        "prop_enable_status_desc" => (
+            "Respond to server list pings",
+            "Отвечать на запросы списка серверов",
+        ),
 
-        "prop_gamemode_desc" => ("Default game mode for new players", "Режим игры для новых игроков"),
+        "prop_gamemode_desc" => (
+            "Default game mode for new players",
+            "Режим игры для новых игроков",
+        ),
         "prop_opt_survival" => ("Survival", "Выживание"),
         "prop_opt_creative" => ("Creative", "Творческий"),
         "prop_opt_adventure" => ("Adventure", "Приключение"),
         "prop_opt_spectator" => ("Spectator", "Наблюдатель"),
         "prop_force_gamemode" => ("Force Gamemode", "Принудительный режим"),
-        "prop_force_gamemode_desc" => ("Force server gamemode on players", "Принудительно менять режим игрокам"),
+        "prop_force_gamemode_desc" => (
+            "Force server gamemode on players",
+            "Принудительно менять режим игрокам",
+        ),
         "prop_difficulty" => ("Difficulty", "Сложность"),
         "prop_difficulty_desc" => (
             "Mob damage, hunger, and survival mechanics",
@@ -373,15 +400,24 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Постоянная смерть (нельзя отключить на запущенном сервере)",
         ),
         "prop_pvp" => ("PvP", "PvP"),
-        "prop_pvp_desc" => ("Allow player-to-player combat", "Разрешить бой между игроками"),
+        "prop_pvp_desc" => (
+            "Allow player-to-player combat",
+            "Разрешить бой между игроками",
+        ),
         "prop_allow_flight" => ("Allow Flight", "Разрешить полёт"),
-        "prop_allow_flight_desc" => ("Allow flight (enable for flight mods)", "Разрешить полёт (для модов на полёт)"),
+        "prop_allow_flight_desc" => (
+            "Allow flight (enable for flight mods)",
+            "Разрешить полёт (для модов на полёт)",
+        ),
         "prop_command_block_enabled" => ("Command Blocks", "Командные блоки"),
         "prop_command_block_enabled_desc" => ("Enable command blocks", "Включить командные блоки"),
         "prop_spawn_npcs" => ("Spawn NPCs", "Спавн NPC"),
         "prop_spawn_npcs_desc" => ("NPC spawning (villagers)", "Спавн NPC (жители)"),
         "prop_spawn_animals" => ("Spawn Animals", "Спавн животных"),
-        "prop_spawn_animals_desc" => ("Animal spawning (cows, pigs, etc.)", "Спавн животных (коровы, свиньи и т. д.)"),
+        "prop_spawn_animals_desc" => (
+            "Animal spawning (cows, pigs, etc.)",
+            "Спавн животных (коровы, свиньи и т. д.)",
+        ),
         "prop_spawn_monsters" => ("Spawn Monsters", "Спавн монстров"),
         "prop_spawn_monsters_desc" => (
             "Monster spawning (zombies, creepers, etc.)",
@@ -391,7 +427,10 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "prop_level_name" => ("Level Name", "Имя мира"),
         "prop_level_name_desc" => ("World save folder name", "Имя папки сохранения мира"),
         "prop_level_seed" => ("Level Seed", "Сид мира"),
-        "prop_level_seed_desc" => ("World seed (blank = random)", "Сид мира (пусто = случайный)"),
+        "prop_level_seed_desc" => (
+            "World seed (blank = random)",
+            "Сид мира (пусто = случайный)",
+        ),
         "prop_level_type" => ("Level Type", "Тип мира"),
         "prop_level_type_desc" => ("Terrain generation type", "Тип генерации рельефа"),
         "prop_opt_level_normal" => ("Normal", "Обычный"),
@@ -400,30 +439,62 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "prop_opt_level_amplified" => ("Amplified", "Увеличенный"),
         "prop_opt_level_single_biome" => ("Single Biome", "Один биом"),
         "prop_generator_settings" => ("Generator Settings", "Настройки генератора"),
-        "prop_generator_settings_desc" => ("World generation parameters (JSON)", "Параметры генерации мира (JSON)"),
+        "prop_generator_settings_desc" => (
+            "World generation parameters (JSON)",
+            "Параметры генерации мира (JSON)",
+        ),
         "prop_max_world_size" => ("Max World Size", "Макс. размер мира"),
-        "prop_max_world_size_desc" => ("World radius limit in blocks", "Лимит радиуса мира в блоках"),
+        "prop_max_world_size_desc" => (
+            "World radius limit in blocks",
+            "Лимит радиуса мира в блоках",
+        ),
         "prop_generate_structures" => ("Spawn Structures", "Генерация структур"),
-        "prop_generate_structures_desc" => ("Villages, temples, strongholds, etc.", "Деревни, храмы, крепости и т. д."),
+        "prop_generate_structures_desc" => (
+            "Villages, temples, strongholds, etc.",
+            "Деревни, храмы, крепости и т. д.",
+        ),
         "prop_allow_nether" => ("Allow Nether", "Разрешить Незер"),
         "prop_allow_nether_desc" => ("Allow Nether portal access", "Разрешить порталы в Незер"),
         "prop_spawn_radius" => ("Spawn Radius", "Радиус спавна"),
-        "prop_spawn_radius_desc" => ("Player spawn offset from spawn point", "Смещение спавна игрока от точки спавна"),
+        "prop_spawn_radius_desc" => (
+            "Player spawn offset from spawn point",
+            "Смещение спавна игрока от точки спавна",
+        ),
 
         "prop_online_mode" => ("Online Mode", "Online-режим"),
-        "prop_online_mode_desc" => ("Disable for cracked clients", "Отключите для пиратских клиентов"),
+        "prop_online_mode_desc" => (
+            "Disable for cracked clients",
+            "Отключите для пиратских клиентов",
+        ),
         "prop_enforce_secure_profile" => ("Enforce Secure Profile", "Требовать профиль"),
-        "prop_enforce_secure_profile_desc" => ("Require signed client profile", "Требовать подписанный профиль клиента"),
+        "prop_enforce_secure_profile_desc" => (
+            "Require signed client profile",
+            "Требовать подписанный профиль клиента",
+        ),
         "prop_prevent_proxy_connections" => ("Block Proxies", "Блокировать прокси"),
-        "prop_prevent_proxy_connections_desc" => ("Block proxy connections", "Блокировать подключения через прокси"),
+        "prop_prevent_proxy_connections_desc" => (
+            "Block proxy connections",
+            "Блокировать подключения через прокси",
+        ),
         "prop_rate_limit" => ("Rate Limit", "Лимит пакетов"),
-        "prop_rate_limit_desc" => ("Max packets/second (0 = unlimited)", "Макс. пакетов/сек (0 = без лимита)"),
+        "prop_rate_limit_desc" => (
+            "Max packets/second (0 = unlimited)",
+            "Макс. пакетов/сек (0 = без лимита)",
+        ),
         "prop_network_compression_threshold" => ("Network Compression", "Сжатие сети"),
-        "prop_network_compression_threshold_desc" => ("Packet compression threshold", "Порог сжатия пакетов"),
+        "prop_network_compression_threshold_desc" => {
+            ("Packet compression threshold", "Порог сжатия пакетов")
+        }
         "prop_max_tick_time" => ("Max Tick Time", "Макс. время тика"),
-        "prop_max_tick_time_desc" => ("Max tick time in ms (-1 = disabled)", "Макс. время тика в мс (-1 = отключено)"),
+        "prop_max_tick_time_desc" => (
+            "Max tick time in ms (-1 = disabled)",
+            "Макс. время тика в мс (-1 = отключено)",
+        ),
         "prop_player_idle_timeout" => ("Idle Timeout", "Таймаут простоя"),
-        "prop_player_idle_timeout_desc" => ("Kick after X min idle (0 = off)", "Кик после X мин простоя (0 = выкл.)"),
+        "prop_player_idle_timeout_desc" => (
+            "Kick after X min idle (0 = off)",
+            "Кик после X мин простоя (0 = выкл.)",
+        ),
         "prop_accepts_transfers" => ("Accept Transfers", "Принимать переносы"),
         "prop_accepts_transfers_desc" => (
             "Accept world transfers from other servers",
@@ -436,16 +507,28 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         ),
 
         "prop_enable_rcon" => ("Enable RCON", "Включить RCON"),
-        "prop_enable_rcon_desc" => ("Remote server management over network", "Удалённое управление сервером по сети"),
+        "prop_enable_rcon_desc" => (
+            "Remote server management over network",
+            "Удалённое управление сервером по сети",
+        ),
         "prop_rcon_password" => ("RCON Password", "Пароль RCON"),
-        "prop_rcon_password_desc" => ("Password for RCON connection", "Пароль для подключения RCON"),
+        "prop_rcon_password_desc" => (
+            "Password for RCON connection",
+            "Пароль для подключения RCON",
+        ),
         "prop_rcon_port" => ("RCON Port", "Порт RCON"),
         "prop_rcon_port_desc" => ("Port for RCON connections", "Порт для подключений RCON"),
 
         "prop_spawn_protection" => ("Spawn Protection", "Защита спавна"),
-        "prop_spawn_protection_desc" => ("Spawn protection radius (0 = off)", "Радиус защиты спавна (0 = выкл.)"),
+        "prop_spawn_protection_desc" => (
+            "Spawn protection radius (0 = off)",
+            "Радиус защиты спавна (0 = выкл.)",
+        ),
         "prop_op_permission_level" => ("OP Permission Level", "Уровень прав OP"),
-        "prop_op_permission_level_desc" => ("Max operator access level (1-4)", "Макс. уровень доступа оператора (1-4)"),
+        "prop_op_permission_level_desc" => (
+            "Max operator access level (1-4)",
+            "Макс. уровень доступа оператора (1-4)",
+        ),
         "prop_function_permission_level" => ("Function Permission Level", "Уровень прав функций"),
         "prop_function_permission_level_desc" => (
             "Max permission level for functions (1-4)",
@@ -463,7 +546,9 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Дальность видимости сущностей, %",
         ),
         "prop_sync_chunk_writes" => ("Sync Chunk Writes", "Синхр. запись чанков"),
-        "prop_sync_chunk_writes_desc" => ("Synchronize chunk writes", "Синхронизировать запись чанков"),
+        "prop_sync_chunk_writes_desc" => {
+            ("Synchronize chunk writes", "Синхронизировать запись чанков")
+        }
         "prop_use_native_transport" => ("Native Transport", "Нативный транспорт"),
         "prop_use_native_transport_desc" => ("Native Linux transport", "Нативный транспорт Linux"),
         "prop_region_file_compression" => ("Region File Compression", "Сжатие файлов регионов"),
@@ -485,35 +570,53 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Кикать игроков, удалённых из белого списка",
         ),
         "prop_hide_online_players" => ("Hide Players", "Скрыть игроков"),
-        "prop_hide_online_players_desc" => ("Hide players from server status", "Скрывать игроков в статусе сервера"),
+        "prop_hide_online_players_desc" => (
+            "Hide players from server status",
+            "Скрывать игроков в статусе сервера",
+        ),
 
         "prop_enable_query" => ("Enable Query", "Включить Query"),
         "prop_enable_query_desc" => ("GameSpy 4 query protocol", "Протокол запросов GameSpy 4"),
         "prop_query_port" => ("Query Port", "Порт Query"),
         "prop_query_port_desc" => ("Port for Query requests", "Порт для запросов Query"),
 
-        "prop_management_server_enabled" => ("Enable Management Server", "Включить Management Server"),
-        "prop_management_server_enabled_desc" => ("Enable management API", "Включить API управления"),
+        "prop_management_server_enabled" => {
+            ("Enable Management Server", "Включить Management Server")
+        }
+        "prop_management_server_enabled_desc" => {
+            ("Enable management API", "Включить API управления")
+        }
         "prop_management_server_host" => ("Management Host", "Хост управления"),
-        "prop_management_server_host_desc" => ("Management API bind address", "Адрес привязки API управления"),
+        "prop_management_server_host_desc" => (
+            "Management API bind address",
+            "Адрес привязки API управления",
+        ),
         "prop_management_server_port" => ("Management Port", "Порт управления"),
         "prop_management_server_port_desc" => ("Management API port", "Порт API управления"),
         "prop_management_server_allowed_origins" => ("Allowed Origins", "Разрешённые Origins"),
-        "prop_management_server_allowed_origins_desc" => ("Allowed CORS origins", "Разрешённые CORS-источники"),
+        "prop_management_server_allowed_origins_desc" => {
+            ("Allowed CORS origins", "Разрешённые CORS-источники")
+        }
         "prop_management_server_secret" => ("Management Secret", "Секрет управления"),
         "prop_management_server_secret_desc" => ("API secret key", "Секретный ключ API"),
         "prop_management_server_tls_enabled" => ("Management TLS", "TLS управления"),
         "prop_management_server_tls_enabled_desc" => ("Enable TLS for API", "Включить TLS для API"),
         "prop_management_server_tls_keystore" => ("TLS Keystore", "TLS Keystore"),
-        "prop_management_server_tls_keystore_desc" => ("Path to keystore file", "Путь к файлу хранилища ключей"),
-        "prop_management_server_tls_keystore_password" => ("TLS Keystore Password", "Пароль TLS Keystore"),
-        "prop_management_server_tls_keystore_password_desc" => (
-            "Password for TLS keystore",
-            "Пароль хранилища ключей TLS",
-        ),
+        "prop_management_server_tls_keystore_desc" => {
+            ("Path to keystore file", "Путь к файлу хранилища ключей")
+        }
+        "prop_management_server_tls_keystore_password" => {
+            ("TLS Keystore Password", "Пароль TLS Keystore")
+        }
+        "prop_management_server_tls_keystore_password_desc" => {
+            ("Password for TLS keystore", "Пароль хранилища ключей TLS")
+        }
 
         "prop_resource_pack_url" => ("Resource Pack URL", "URL ресурспака"),
-        "prop_resource_pack_url_desc" => ("Resource pack download URL", "Ссылка на скачивание ресурспака"),
+        "prop_resource_pack_url_desc" => (
+            "Resource pack download URL",
+            "Ссылка на скачивание ресурспака",
+        ),
         "prop_resource_pack_sha1" => ("Resource Pack SHA1", "SHA1 ресурспака"),
         "prop_resource_pack_sha1_desc" => ("Resource pack SHA1 hash", "Хеш SHA1 ресурспака"),
         "prop_resource_pack_id" => ("Resource Pack ID", "ID ресурспака"),
@@ -532,13 +635,20 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "prop_log_ips" => ("Log IPs", "Логировать IP"),
         "prop_log_ips_desc" => ("Log IP addresses", "Записывать IP-адреса в лог"),
         "prop_broadcast_console_to_ops" => ("Console to OPS", "Консоль для OP"),
-        "prop_broadcast_console_to_ops_desc" => ("Forward console to operators", "Пересылать консоль операторам"),
+        "prop_broadcast_console_to_ops_desc" => (
+            "Forward console to operators",
+            "Пересылать консоль операторам",
+        ),
         "prop_broadcast_rcon_to_ops" => ("RCON to OPS", "RCON для OP"),
-        "prop_broadcast_rcon_to_ops_desc" => ("Forward RCON to operators", "Пересылать RCON операторам"),
+        "prop_broadcast_rcon_to_ops_desc" => {
+            ("Forward RCON to operators", "Пересылать RCON операторам")
+        }
         "prop_enable_jmx_monitoring" => ("JMX Monitoring", "JMX-мониторинг"),
         "prop_enable_jmx_monitoring_desc" => ("Enable JMX monitoring", "Включить JMX-мониторинг"),
         "prop_enable_code_of_conduct" => ("Code of Conduct", "Кодекс поведения"),
-        "prop_enable_code_of_conduct_desc" => ("Enforce code of conduct", "Применять кодекс поведения"),
+        "prop_enable_code_of_conduct_desc" => {
+            ("Enforce code of conduct", "Применять кодекс поведения")
+        }
         "prop_bug_report_link" => ("Bug Report Link", "Ссылка для багов"),
         "prop_bug_report_link_desc" => ("URL for bug reports", "URL для сообщений об ошибках"),
 
@@ -554,7 +664,10 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         ),
 
         "prop_text_filtering_config" => ("Text Filtering Config", "Конфиг фильтрации текста"),
-        "prop_text_filtering_config_desc" => ("Path to text filter config", "Путь к конфигу фильтрации текста"),
+        "prop_text_filtering_config_desc" => (
+            "Path to text filter config",
+            "Путь к конфигу фильтрации текста",
+        ),
         "prop_text_filtering_version" => ("Text Filtering Version", "Версия фильтрации текста"),
         "prop_text_filtering_version_desc" => (
             "Filter version for config updates",
@@ -566,7 +679,10 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "prop_saved" => ("Properties saved!", "Свойства сохранены!"),
         "prop_save_error" => ("Save error", "Ошибка сохранения"),
         "prop_reset" => ("Properties reset", "Свойства сброшены"),
-        "prop_file_missing" => ("server.properties not yet created", "server.properties ещё не создан"),
+        "prop_file_missing" => (
+            "server.properties not yet created",
+            "server.properties ещё не создан",
+        ),
         "prop_file_missing_hint" => (
             "Auto-created on first server start",
             "Создаётся автоматически при первом запуске сервера",
@@ -621,10 +737,7 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "mod_delete_error" => ("Error deleting mod", "Ошибка удаления мода"),
         "mod_toggle_error" => ("Failed to toggle mod", "Не удалось переключить мод"),
         "plugin_delete_error" => ("Error deleting plugin", "Ошибка удаления плагина"),
-        "plugin_toggle_error" => (
-            "Failed to toggle plugin",
-            "Не удалось переключить плагин",
-        ),
+        "plugin_toggle_error" => ("Failed to toggle plugin", "Не удалось переключить плагин"),
         "mods_check_updates_tooltip" => (
             "Check mod updates via Modrinth",
             "Проверить обновления модов через Modrinth",
@@ -662,14 +775,10 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         ),
         "mods_update_confirm_yes" => ("Stop & Update", "Остановить и обновить"),
         "mods_update_error" => ("Failed to update mods", "Не удалось обновить моды"),
-        "err_mod_file_path_missing" => (
-            "Mod file path not specified",
-            "Не указан путь к файлу мода",
-        ),
-        "err_mod_file_name_unsafe" => (
-            "Invalid mod file name",
-            "Недопустимое имя файла мода",
-        ),
+        "err_mod_file_path_missing" => {
+            ("Mod file path not specified", "Не указан путь к файлу мода")
+        }
+        "err_mod_file_name_unsafe" => ("Invalid mod file name", "Недопустимое имя файла мода"),
         "err_mod_file_name_missing" => (
             "New mod file name not specified",
             "Не указано новое имя файла мода",
@@ -688,7 +797,10 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "tray_open" => ("Open Konserva", "Открыть Konserva"),
         "tray_exit" => ("Exit", "Выход"),
         "tray_status" => ("Servers: {}, running: {}", "Серверов: {}, запущено: {}"),
-        "tray_tooltip" => ("Konserva — Minecraft Server Manager", "Konserva — менеджер серверов Minecraft"),
+        "tray_tooltip" => (
+            "Konserva — Minecraft Server Manager",
+            "Konserva — менеджер серверов Minecraft",
+        ),
 
         // Mods list extras
         "mods_refresh" => ("Refresh", "Обновить"),
@@ -697,7 +809,10 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "mods_no_updates" => ("All mods are up to date", "Все моды актуальны"),
         "mods_updates_badge" => ("{} update(s)", "Обновлений: {}"),
         "mod_name_unknown" => ("Unknown mod", "Неизвестный мод"),
-        "modmeta_failed" => ("Failed to read mod metadata", "Не удалось прочитать метаданные модов"),
+        "modmeta_failed" => (
+            "Failed to read mod metadata",
+            "Не удалось прочитать метаданные модов",
+        ),
 
         // Updates (app)
         "update_preparing" => ("Preparing update...", "Подготовка обновления..."),
@@ -732,10 +847,7 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Fetching version details...",
             "Получение данных о версии...",
         ),
-        "installer_fetch_paper" => (
-            "Fetching Paper builds...",
-            "Получение сборок Paper...",
-        ),
+        "installer_fetch_paper" => ("Fetching Paper builds...", "Получение сборок Paper..."),
         "installer_fetch_fabric_loaders" => (
             "Fetching Fabric loader versions...",
             "Получение версий загрузчика Fabric...",
@@ -748,10 +860,7 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Fetching Quilt installer...",
             "Получение установщика Quilt...",
         ),
-        "installer_resolve_forge" => (
-            "Resolving Forge version...",
-            "Определение версии Forge...",
-        ),
+        "installer_resolve_forge" => ("Resolving Forge version...", "Определение версии Forge..."),
         "installer_resolve_neoforge" => (
             "Resolving NeoForge version...",
             "Определение версии NeoForge...",
@@ -797,14 +906,10 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Found {} Java installation(s)",
             "Найдено установок Java: {}",
         ),
-        "settings_java_scan_none" => (
-            "No Java installations found",
-            "Установки Java не найдены",
-        ),
-        "settings_java_scan_error" => (
-            "Failed to scan for Java",
-            "Не удалось выполнить поиск Java",
-        ),
+        "settings_java_scan_none" => ("No Java installations found", "Установки Java не найдены"),
+        "settings_java_scan_error" => {
+            ("Failed to scan for Java", "Не удалось выполнить поиск Java")
+        }
         "settings_java_added" => ("Java added", "Java добавлена"),
         "settings_java_invalid" => (
             "Selected file is not a valid Java executable",
@@ -869,10 +974,7 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "settings_hours" => ("Every {} h", "Каждые {} ч"),
         "settings_days" => ("Every {} d", "Каждые {} дн."),
         "settings_check_now" => ("Check Now", "Проверить сейчас"),
-        "settings_update_available" => (
-            "Update available: v{}",
-            "Доступно обновление: v{}",
-        ),
+        "settings_update_available" => ("Update available: v{}", "Доступно обновление: v{}"),
         "settings_update_check_error" => (
             "Failed to check for updates",
             "Не удалось проверить обновления",
@@ -918,7 +1020,10 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Удалить все сохранённые копии модов этого сервера?",
         ),
         "mod_backup_clear_done" => ("Mod backups deleted", "Копии модов удалены"),
-        "mod_backup_clear_failed" => ("Failed to delete mod backups", "Не удалось удалить копии модов"),
+        "mod_backup_clear_failed" => (
+            "Failed to delete mod backups",
+            "Не удалось удалить копии модов",
+        ),
         "ssettings_channel" => ("Update Channel", "Канал обновлений"),
         "ssettings_channel_desc" => (
             "Which mod versions to offer",
@@ -958,10 +1063,7 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "UPnP is not available on your router",
             "UPnP недоступен на вашем роутере",
         ),
-        "ssettings_upnp_port_open" => (
-            "Port is open and reachable",
-            "Порт открыт и доступен",
-        ),
+        "ssettings_upnp_port_open" => ("Port is open and reachable", "Порт открыт и доступен"),
         "ssettings_upnp_port_closed" => (
             "Port is closed. Enable UPnP or forward it manually",
             "Порт закрыт. Включите UPnP или пробросьте порт вручную",
@@ -988,7 +1090,10 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Name cannot contain \\ / : * ? \" < > |",
             "Имя не может содержать \\ / : * ? \" < > |",
         ),
-        "err_port_range" => ("Port must be between 1 and 65535", "Порт должен быть от 1 до 65535"),
+        "err_port_range" => (
+            "Port must be between 1 and 65535",
+            "Порт должен быть от 1 до 65535",
+        ),
         "err_ram_range" => (
             "RAM must be between 256 and 65536 MB and Min <= Max",
             "Память должна быть от 256 до 65536 МБ и Min <= Max",
@@ -1109,6 +1214,10 @@ mod tests {
                 }
             }
         }
-        assert!(missing.is_empty(), "undefined i18n keys:\n{}", missing.join("\n"));
+        assert!(
+            missing.is_empty(),
+            "undefined i18n keys:\n{}",
+            missing.join("\n")
+        );
     }
 }

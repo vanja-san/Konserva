@@ -1,6 +1,4 @@
-use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, Window, div, prelude::*, px};
 
 use super::super::{App, Screen, ToastKind};
 use crate::components::button::{ButtonSize, ButtonVariant, button};
@@ -42,7 +40,11 @@ impl App {
         let path_folder = server.path.clone();
         let weak_play = weak.clone();
         let id_play = server.id.clone();
-        let play_label = if active { t(lang, "stop") } else { t(lang, "play") };
+        let play_label = if active {
+            t(lang, "stop")
+        } else {
+            t(lang, "play")
+        };
         let play_icon = if active { Icon::Stop } else { Icon::Play };
 
         let header = div()
@@ -98,11 +100,11 @@ impl App {
                                             .child(server.loader_type().display_name()),
                                     )
                                     .child(div().text_color(pal.text_tertiary).child("·"))
-                                    .child(
-                                        div()
-                                            .text_color(pal.text_tertiary)
-                                            .child(format!("{} {}", t(lang, "port"), server.port)),
-                                    ),
+                                    .child(div().text_color(pal.text_tertiary).child(format!(
+                                        "{} {}",
+                                        t(lang, "port"),
+                                        server.port
+                                    ))),
                             ),
                     ),
             )
@@ -176,7 +178,8 @@ impl App {
         if self.detail_tab == 1 && addons_tab.is_none() {
             self.detail_tab = 0;
         }
-        let mut items: Vec<Segment> = vec![Segment::with_icon(t(lang, "tab_console"), Icon::Terminal)];
+        let mut items: Vec<Segment> =
+            vec![Segment::with_icon(t(lang, "tab_console"), Icon::Terminal)];
         let mut tab_ids: Vec<usize> = vec![0];
         if let Some((label, icon)) = addons_tab {
             items.push(Segment::with_icon(label, icon));
@@ -193,7 +196,8 @@ impl App {
         let weak_tab = weak.clone();
         let tab_ids_click = tab_ids.clone();
         let id_tab = server.id.clone();
-        let bar_w = (f32::from(window.viewport_size().width) - 2.0 * tokens::PAGE_PADDING_X).max(120.0);
+        let bar_w =
+            (f32::from(window.viewport_size().width) - 2.0 * tokens::PAGE_PADDING_X).max(120.0);
         let tabs = segmented(
             "detail_pages",
             selected,
@@ -223,8 +227,12 @@ impl App {
                     self.console_tab(window, cx, &server.id, active)
                 }
             }
-            2 => self.server_settings_tab(window, cx, &server).into_any_element(),
-            3 => self.properties_tab(window, cx, &server.id).into_any_element(),
+            2 => self
+                .server_settings_tab(window, cx, &server)
+                .into_any_element(),
+            3 => self
+                .properties_tab(window, cx, &server.id)
+                .into_any_element(),
             _ => div().into_any_element(),
         };
 
@@ -314,11 +322,7 @@ impl App {
                 self.console_scroll.clone(),
                 &pal,
                 cx.entity(),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .children(rows),
+                div().flex().flex_col().gap(px(2.0)).children(rows),
             )
             .flex_1()
             .min_h(px(0.0))
@@ -399,7 +403,12 @@ impl App {
         column.into_any_element()
     }
 
-    pub(crate) fn commit_rename(&mut self, _window: &mut Window, cx: &mut Context<Self>, server_id: &str) {
+    pub(crate) fn commit_rename(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+        server_id: &str,
+    ) {
         let Some((_, buf)) = self.renaming.clone() else {
             return;
         };

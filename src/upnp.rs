@@ -44,7 +44,9 @@ fn tag_value(xml: &str, tag: &str) -> Option<String> {
 /// Sends the SSDP M-SEARCH and returns the first gateway description found.
 pub fn discover(timeout: Duration) -> Option<Gateway> {
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.set_read_timeout(Some(Duration::from_millis(300))).ok()?;
+    socket
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .ok()?;
     let search = concat!(
         "M-SEARCH * HTTP/1.1\r\n",
         "HOST: 239.255.255.250:1900\r\n",
@@ -196,7 +198,10 @@ fn soap_call(gateway: &Gateway, action: &str, args: &[(&str, String)]) -> Result
         return Err("invalid gateway service".to_string());
     }
     if !gateway.path.starts_with('/')
-        || gateway.path.chars().any(|c| c.is_control() || c.is_whitespace())
+        || gateway
+            .path
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
     {
         return Err("invalid gateway path".to_string());
     }
@@ -335,8 +340,11 @@ mod tests {
         );
         assert!(parse_http_url("ftp://x/").is_none());
         assert_eq!(
-            tag_value("<a><NewExternalIPAddress>1.2.3.4</NewExternalIPAddress></a>", "NewExternalIPAddress")
-                .as_deref(),
+            tag_value(
+                "<a><NewExternalIPAddress>1.2.3.4</NewExternalIPAddress></a>",
+                "NewExternalIPAddress"
+            )
+            .as_deref(),
             Some("1.2.3.4")
         );
         assert_eq!(tag_value("<a></a>", "Missing"), None);
@@ -353,8 +361,11 @@ mod tests {
         assert!(parse_http_url("http://127.0.0.1/desc.xml").is_none());
         assert!(parse_http_url("http://router.local/desc.xml").is_none());
         assert!(parse_http_url("http://192.168.1.1/desc.xml\r\nX: y").is_none());
-        assert!(is_valid_service("urn:schemas-upnp-org:service:WANIPConnection:1"));
-        assert!(!is_valid_service("urn:schemas-upnp-org:service:WANIPConnection:1\r\nX: y"));
+        assert!(is_valid_service(
+            "urn:schemas-upnp-org:service:WANIPConnection:1"
+        ));
+        assert!(!is_valid_service(
+            "urn:schemas-upnp-org:service:WANIPConnection:1\r\nX: y"
+        ));
     }
-
 }

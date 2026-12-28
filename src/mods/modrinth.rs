@@ -131,10 +131,7 @@ async fn post_versions(
         return Err("Modrinth API v2 is unavailable (410 Gone)".to_string());
     }
     if !status.is_success() {
-        log::warn(
-            "modrinth",
-            format!("{operation}: HTTP {}", status.as_u16()),
-        );
+        log::warn("modrinth", format!("{operation}: HTTP {}", status.as_u16()));
         return Err(format!("{operation}: HTTP {}", status.as_u16()));
     }
     match resp.json::<HashMap<String, ModrinthVersion>>().await {
@@ -198,10 +195,7 @@ pub async fn get_projects(
     }
     for chunk in unique.chunks(100) {
         let refs: Vec<&str> = chunk.iter().map(|s| s.as_str()).collect();
-        let url = format!(
-            "{MODRINTH_API}/projects?ids={}",
-            encode_json_array(&refs)
-        );
+        let url = format!("{MODRINTH_API}/projects?ids={}", encode_json_array(&refs));
         let Some(resp) = send_with_retry("get_projects", || client.get(&url)).await else {
             continue;
         };
@@ -212,7 +206,10 @@ pub async fn get_projects(
             break;
         }
         if !status.is_success() {
-            log::warn("modrinth", format!("get_projects: HTTP {}", status.as_u16()));
+            log::warn(
+                "modrinth",
+                format!("get_projects: HTTP {}", status.as_u16()),
+            );
             continue;
         }
         match resp.json::<Vec<ModrinthProject>>().await {

@@ -3,8 +3,8 @@ use gpui::{FontWeight, IntoElement, prelude::*, px};
 use super::App;
 use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::{tokens, tooltip};
-use crate::icons::{self, Icon};
 use crate::i18n::t;
+use crate::icons::{self, Icon};
 use crate::theme;
 
 impl App {
@@ -31,16 +31,12 @@ impl App {
                 )
         };
 
-        let mut right = gpui::div()
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            .child(
-                gpui::div()
-                    .text_size(px(tokens::CAPTION_SIZE))
-                    .text_color(pal.text_tertiary)
-                    .child(format!("v{}", crate::model::APP_VERSION)),
-            );
+        let mut right = gpui::div().flex().items_center().gap(px(12.0)).child(
+            gpui::div()
+                .text_size(px(tokens::CAPTION_SIZE))
+                .text_color(pal.text_tertiary)
+                .child(format!("v{}", crate::model::APP_VERSION)),
+        );
 
         if let Some((percent, _)) = &self.update_applying {
             right = right.child(
@@ -107,7 +103,11 @@ impl App {
             .child(item(
                 "status_running_item",
                 Icon::Check,
-                if running > 0 { pal.success } else { pal.text_tertiary },
+                if running > 0 {
+                    pal.success
+                } else {
+                    pal.text_tertiary
+                },
                 running.to_string(),
                 t(lang, "status_running").to_string(),
             ))

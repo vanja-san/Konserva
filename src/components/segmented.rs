@@ -82,8 +82,16 @@ pub fn segmented(
     let mut icon_segs = Vec::new();
     for (i, seg) in items.iter().enumerate() {
         let is_selected = i == selected;
-        let fg = if is_selected { pal.accent } else { pal.text_secondary };
-        let weight = if is_selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM };
+        let fg = if is_selected {
+            pal.accent
+        } else {
+            pal.text_secondary
+        };
+        let weight = if is_selected {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        };
         let mut b = BaseButton::new(eid_n(id, i))
             .h(px(SEGMENT_HEIGHT))
             .flex_none()
@@ -97,7 +105,11 @@ pub fn segmented(
             .text_color(fg)
             .role(gpui::Role::Tab)
             .selected(is_selected)
-            .bg(if is_selected { selected_fill } else { gpui::transparent_black() })
+            .bg(if is_selected {
+                selected_fill
+            } else {
+                gpui::transparent_black()
+            })
             .border_1()
             .border_color(if is_selected {
                 selected_border
@@ -106,9 +118,8 @@ pub fn segmented(
             })
             .disabled(!enabled)
             .when(enabled, |b| {
-                b.cursor(gpui::CursorStyle::PointingHand).hover(move |s| {
-                    if is_selected { s } else { s.bg(pal.hover) }
-                })
+                b.cursor(gpui::CursorStyle::PointingHand)
+                    .hover(move |s| if is_selected { s } else { s.bg(pal.hover) })
             })
             .on_click({
                 let on_select = on_select.clone();
@@ -151,7 +162,11 @@ pub fn segmented(
         Some(w) => track.w(px(w)),
         None => track,
     };
-    let mut left = gpui::div().flex().items_center().gap(px(SEG_GAP)).children(text_segs);
+    let mut left = gpui::div()
+        .flex()
+        .items_center()
+        .gap(px(SEG_GAP))
+        .children(text_segs);
     if natural {
         left = left.flex_1();
     }
@@ -160,9 +175,13 @@ pub fn segmented(
         track = track.flex_1();
     }
     if !icon_segs.is_empty() {
-        track = track
-            .when(!natural, |t| t.justify_between())
-            .child(gpui::div().flex().items_center().gap(px(SEG_GAP)).children(icon_segs));
+        track = track.when(!natural, |t| t.justify_between()).child(
+            gpui::div()
+                .flex()
+                .items_center()
+                .gap(px(SEG_GAP))
+                .children(icon_segs),
+        );
     }
     track
 }

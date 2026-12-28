@@ -146,6 +146,21 @@ mod imp {
     static HWND: AtomicIsize = AtomicIsize::new(0);
     static ENABLED: AtomicBool = AtomicBool::new(false);
     static ADDED: AtomicBool = AtomicBool::new(false);
+    static FOCUS_MESSAGE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    /// Message sent by a second app launch to ask this instance to show its window.
+    fn focus_message() -> u32 {
+        let known = FOCUS_MESSAGE.load(Ordering::Relaxed);
+        if known != 0 {
+            return known;
+        }
+        let msg = unsafe {
+            let name = wide(crate::single::FOCUS_MESSAGE_NAME);
+            windows_sys::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(name.as_ptr())
+        };
+        FOCUS_MESSAGE.store(msg, Ordering::Relaxed);
+        msg
+    }
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -166,10 +181,7 @@ mod imp {
     }
 
     fn read_texts() -> super::TrayTexts {
-        super::texts()
-            .lock()
-            .map(|t| t.clone())
-            .unwrap_or_default()
+        super::texts().lock().map(|t| t.clone()).unwrap_or_default()
     }
 
     fn load_app_icon(hinstance: *mut c_void) -> *mut c_void {
@@ -275,6 +287,11 @@ mod imp {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        let focus = focus_message();
+        if focus != 0 && msg == focus {
+            super::push_event(super::TrayEvent::Open);
+            return 0;
+        }
         match msg {
             WM_TRAY => {
                 let mouse = lparam as u32;
@@ -305,7 +322,7 @@ mod imp {
     pub fn run() -> Result<(), String> {
         unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
-            let class_name = wide("KonservaTrayWindow");
+            let class_name = wide(crate::single::TRAY_WINDOW_CLASS);
             let wc = WNDCLASSW {
                 style: 0,
                 lpfnWndProc: Some(wndproc),

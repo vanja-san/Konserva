@@ -1,7 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod api;
-mod components;
 mod app;
+mod components;
 mod events;
 mod i18n;
 mod icons;
@@ -39,7 +39,11 @@ fn main() {
     log::init(&paths.log_file());
     log::info(
         "main",
-        format!("Konserva {} starting in {}", model::APP_VERSION, paths.root().display()),
+        format!(
+            "Konserva {} starting in {}",
+            model::APP_VERSION,
+            paths.root().display()
+        ),
     );
     update::cleanup_stale_helper();
 

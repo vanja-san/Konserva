@@ -10,8 +10,8 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, AppContext as _, Context, Entity, IntoElement, Render,
-    ScrollHandle, Subscription, Window, div, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, AppContext as _, Context, Entity, IntoElement,
+    Render, ScrollHandle, Subscription, Window, div, prelude::*, px,
 };
 use gpui_base::input::{InputState, TextareaState};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
@@ -159,11 +159,19 @@ impl App {
         let system = System::new().ok();
         let create_form = CreateForm::new(&config, &servers);
         let settings_ui = SettingsUi::new(&config);
-        let runtime = tokio::runtime::Builder::new_multi_thread()
+        let runtime = match tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .worker_threads(2)
             .build()
-            .expect("failed to start async runtime");
+        {
+            Ok(runtime) => runtime,
+            Err(e) => {
+                crate::log::error("main", format!("failed to start async runtime: {e}"));
+                crate::single::show_fatal_error(&format!(
+                    "Konserva could not start its background runtime.\n\n{e}"
+                ));
+            }
+        };
         let (bg_tx, mut bg_rx) = tokio::sync::mpsc::unbounded_channel::<crate::events::BgMsg>();
         let http = crate::api::build_client();
 
@@ -175,8 +183,11 @@ impl App {
             let wake = wake.clone();
             Arc::new(move || wake.notify_one())
         };
+        crate::single::register_main_hwnd(window);
         crate::tray::start(notify.clone());
-        crate::tray::set_enabled(config.minimize_to_tray_mode != crate::model::MinimizeToTrayMode::None);
+        crate::tray::set_enabled(
+            config.minimize_to_tray_mode != crate::model::MinimizeToTrayMode::None,
+        );
 
         // Background message pump: wakes on every message, on tray nudges and
         // on a 250 ms timer for status refresh, tray polling and toast expiry.
@@ -209,27 +220,28 @@ impl App {
 
         // Minimizing an OnMinimize/Always window hides it from the taskbar into the tray.
         let vis_weak = cx.entity().downgrade();
-        window.observe_window_visibility(move |visibility, window, cx| {
-            if visibility != gpui::WindowVisibility::Hidden {
-                return;
-            }
-            let _ = vis_weak.update(cx, |app, cx| {
-                let mode = app.config.minimize_to_tray_mode;
-                if !app.exiting
-                    && matches!(
-                        mode,
-                        crate::model::MinimizeToTrayMode::OnMinimize
-                            | crate::model::MinimizeToTrayMode::Always
-                    )
-                {
-                    app.in_tray = true;
-                    app.restored_at = app.now();
-                    crate::single::hide_window(window);
-                    cx.notify();
+        window
+            .observe_window_visibility(move |visibility, window, cx| {
+                if visibility != gpui::WindowVisibility::Hidden {
+                    return;
                 }
-            });
-        })
-        .detach();
+                let _ = vis_weak.update(cx, |app, cx| {
+                    let mode = app.config.minimize_to_tray_mode;
+                    if !app.exiting
+                        && matches!(
+                            mode,
+                            crate::model::MinimizeToTrayMode::OnMinimize
+                                | crate::model::MinimizeToTrayMode::Always
+                        )
+                    {
+                        app.in_tray = true;
+                        app.restored_at = app.now();
+                        crate::single::hide_window(window);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
 
         // Close-to-tray: block the close and hide into the tray instead while the mode asks for it.
         window.on_window_should_close(cx, move |window, cx| {
@@ -322,7 +334,8 @@ impl App {
         !self.exiting
             && matches!(
                 self.config.minimize_to_tray_mode,
-                crate::model::MinimizeToTrayMode::OnClose | crate::model::MinimizeToTrayMode::Always
+                crate::model::MinimizeToTrayMode::OnClose
+                    | crate::model::MinimizeToTrayMode::Always
             )
     }
 
@@ -448,8 +461,7 @@ impl App {
             }
             None => return false,
         };
-        let changed =
-            (cpu - self.servers_cpu_usage).abs() >= 0.1 || mem != self.servers_memory_mb;
+        let changed = (cpu - self.servers_cpu_usage).abs() >= 0.1 || mem != self.servers_memory_mb;
         self.servers_cpu_usage = cpu;
         self.servers_memory_mb = mem;
         changed
@@ -567,8 +579,9 @@ impl App {
                 .default_value(initial.to_string())
         });
         let key_owned = key.to_string();
-        let sub = cx.subscribe(&state, move |this, state, ev: &gpui_base::input::InputEvent, cx| {
-            match ev {
+        let sub = cx.subscribe(
+            &state,
+            move |this, state, ev: &gpui_base::input::InputEvent, cx| match ev {
                 gpui_base::input::InputEvent::Change => {
                     let value = state.read(cx).value().to_string();
                     this.on_input_change(&key_owned, value, cx);
@@ -578,8 +591,8 @@ impl App {
                     cx.notify();
                 }
                 _ => {}
-            }
-        });
+            },
+        );
         self.input_subs.push(sub);
         self.inputs.insert(key.to_string(), state.clone());
         self.input_values
@@ -600,16 +613,17 @@ impl App {
         if let Some(entity) = self.textareas.get(key) {
             return entity.clone();
         }
-        let state = cx.new(|cx| {
-            TextareaState::new(window, cx).default_value(initial.to_string())
-        });
+        let state = cx.new(|cx| TextareaState::new(window, cx).default_value(initial.to_string()));
         let key_owned = key.to_string();
-        let sub = cx.subscribe(&state, move |this, state, ev: &gpui_base::input::InputEvent, cx| {
-            if matches!(ev, gpui_base::input::InputEvent::Change) {
-                let value = state.read(cx).value().to_string();
-                this.on_input_change(&key_owned, value, cx);
-            }
-        });
+        let sub = cx.subscribe(
+            &state,
+            move |this, state, ev: &gpui_base::input::InputEvent, cx| {
+                if matches!(ev, gpui_base::input::InputEvent::Change) {
+                    let value = state.read(cx).value().to_string();
+                    this.on_input_change(&key_owned, value, cx);
+                }
+            },
+        );
         self.input_subs.push(sub);
         self.textareas.insert(key.to_string(), state.clone());
         self.input_values
@@ -620,7 +634,8 @@ impl App {
 
     /// Queues a programmatic value change; applied at the start of the next frame.
     pub fn queue_input(&mut self, key: &str, value: impl Into<String>) {
-        self.pending_input_sync.push((key.to_string(), value.into()));
+        self.pending_input_sync
+            .push((key.to_string(), value.into()));
     }
 
     fn flush_input_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -668,7 +683,9 @@ impl App {
     fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.screen.clone() {
             Screen::Servers => self.servers_screen(window, cx).into_any_element(),
-            Screen::ServerDetail(id) => self.server_detail_screen(window, cx, &id).into_any_element(),
+            Screen::ServerDetail(id) => self
+                .server_detail_screen(window, cx, &id)
+                .into_any_element(),
             Screen::Settings => self.settings_screen(window, cx).into_any_element(),
         }
     }
@@ -776,14 +793,11 @@ impl Render for App {
             Screen::Settings => "settings".to_string(),
         };
         let screens = self.content(window, cx);
-        let screens = div()
-            .size_full()
-            .child(screens)
-            .with_animation(
-                crate::components::eid(format!("screen:{screen_key}")),
-                Animation::new(theme::MOTION_NORMAL).with_easing(theme::ease_out),
-                |el, delta| el.opacity(delta),
-            );
+        let screens = div().size_full().child(screens).with_animation(
+            crate::components::eid(format!("screen:{screen_key}")),
+            Animation::new(theme::MOTION_NORMAL).with_easing(theme::ease_out),
+            |el, delta| el.opacity(delta),
+        );
         div()
             .size_full()
             .relative()
@@ -794,7 +808,14 @@ impl Render for App {
             .flex()
             .flex_col()
             .child(self.title_bar(window, cx))
-            .child(div().flex_1().min_h(px(0.0)).flex().flex_col().child(screens))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .child(screens),
+            )
             .child(self.status_bar(cx))
             .children(self.create_modal_layer(window, cx))
             .children(self.toasts_layer(cx))

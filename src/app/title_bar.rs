@@ -180,7 +180,11 @@ impl App {
                 if is_settings { pal.accent } else { pal.text },
                 &pal,
                 false,
-                if is_settings { Some(pal.accent_soft()) } else { None },
+                if is_settings {
+                    Some(pal.accent_soft())
+                } else {
+                    None
+                },
                 move |_, _, cx| {
                     let _ = weak.update(cx, |app, cx| {
                         app.open_popup = None;

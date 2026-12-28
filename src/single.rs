@@ -6,9 +6,48 @@ use std::ffi::c_void;
 
 pub const WINDOW_TITLE: &str = "Konserva Manager";
 
+/// Name of the message-only tray window class; the running instance listens on it.
+#[cfg(windows)]
+pub const TRAY_WINDOW_CLASS: &str = "KonservaTrayWindow";
+/// Registered window message that asks the running instance to show its window.
+#[cfg(windows)]
+pub const FOCUS_MESSAGE_NAME: &str = "Konserva.FocusInstance";
+
+#[cfg(windows)]
+static MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
 #[cfg(windows)]
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Remembers this process's main window so focus and icon calls skip `FindWindowW`.
+pub fn register_main_hwnd(window: &gpui::Window) {
+    #[cfg(windows)]
+    {
+        let hwnd = crate::pickers::hwnd(window) as isize;
+        if hwnd != 0 {
+            MAIN_HWND.store(hwnd, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    let _ = window;
+}
+
+/// Shows a native error box when the app cannot continue. Exits the process.
+pub fn show_fatal_error(message: &str) -> ! {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        let text = wide(message);
+        let caption = wide("Konserva");
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+    std::process::exit(1);
 }
 
 /// Creates the single-instance mutex. Returns `false` when another instance
@@ -40,10 +79,17 @@ pub fn acquire() -> bool {
 
 fn find_main_window() -> isize {
     #[cfg(windows)]
-    unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
-        let title = wide(WINDOW_TITLE);
-        FindWindowW(std::ptr::null(), title.as_ptr()) as isize
+    {
+        let known = MAIN_HWND.load(std::sync::atomic::Ordering::Relaxed);
+        if known != 0 {
+            return known;
+        }
+        // Fallback for calls made before the window was registered.
+        unsafe {
+            use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+            let title = wide(WINDOW_TITLE);
+            FindWindowW(std::ptr::null(), title.as_ptr()) as isize
+        }
     }
     #[cfg(not(windows))]
     {
@@ -52,12 +98,25 @@ fn find_main_window() -> isize {
 }
 
 /// Restores and focuses the running instance's window.
+/// A second launch posts a message to the first instance's tray window;
+/// the old title lookup stays as a fallback.
 pub fn focus_existing() {
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+            FindWindowW, PostMessageW, RegisterWindowMessageW, SW_RESTORE, SW_SHOW,
+            SetForegroundWindow, ShowWindow,
         };
+        let class = wide(TRAY_WINDOW_CLASS);
+        let tray_hwnd = FindWindowW(class.as_ptr(), std::ptr::null());
+        if !tray_hwnd.is_null() {
+            let name = wide(FOCUS_MESSAGE_NAME);
+            let msg = RegisterWindowMessageW(name.as_ptr());
+            if msg != 0 {
+                PostMessageW(tray_hwnd, msg, 0, 0);
+                return;
+            }
+        }
         let hwnd = find_main_window() as *mut c_void;
         if !hwnd.is_null() {
             ShowWindow(hwnd, SW_RESTORE);
@@ -71,7 +130,7 @@ pub fn focus_existing() {
 pub fn hide_window(window: &gpui::Window) {
     #[cfg(windows)]
     unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
         let hwnd = crate::pickers::hwnd(window);
         if !hwnd.is_null() {
             ShowWindow(hwnd, SW_HIDE);
@@ -85,7 +144,7 @@ pub fn focus_window() {
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+            SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
         };
         let hwnd = find_main_window() as *mut c_void;
         if !hwnd.is_null() {
@@ -103,8 +162,8 @@ pub fn apply_window_icon() -> bool {
     unsafe {
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetSystemMetrics, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON,
-            SM_CXSMICON, SM_CYICON, SM_CYSMICON, SendMessageW, WM_SETICON, IMAGE_ICON,
+            GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW,
+            SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SendMessageW, WM_SETICON,
         };
         let hwnd = find_main_window() as *mut c_void;
         if hwnd.is_null() {

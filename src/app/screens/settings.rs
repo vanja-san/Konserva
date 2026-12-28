@@ -79,7 +79,11 @@ impl App {
         }
     }
 
-    pub(crate) fn settings_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn settings_screen(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let pal = self.palette;
         let lang = self.lang;
         let now = self.now();
@@ -112,10 +116,15 @@ impl App {
             MinimizeToTrayMode::OnMinimize,
             MinimizeToTrayMode::Always,
         ];
-        let tray_labels: Vec<String> = ["tray_none", "tray_on_close", "tray_on_minimize", "tray_always"]
-            .iter()
-            .map(|k| t(lang, k).to_string())
-            .collect();
+        let tray_labels: Vec<String> = [
+            "tray_none",
+            "tray_on_close",
+            "tray_on_minimize",
+            "tray_always",
+        ]
+        .iter()
+        .map(|k| t(lang, k).to_string())
+        .collect();
         let tray_idx = index_of(&modes, &self.config.minimize_to_tray_mode);
         let weak_tray_open = weak.clone();
         let weak_tray_pick = weak.clone();
@@ -171,7 +180,12 @@ impl App {
             .child(input_field(&ram_max_state, &pal, window, cx).w(px(78.0)))
             .child(small(&pal, t(lang, "settings_ram_min")))
             .child(input_field(&ram_min_state, &pal, window, cx).w(px(78.0)));
-        let mut ram_col = div().flex().flex_col().items_end().gap(px(2.0)).child(ram_control);
+        let mut ram_col = div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(px(2.0))
+            .child(ram_control);
         if self.settings_ui.ram_error.is_some() {
             ram_col = ram_col.child(
                 div()
@@ -251,20 +265,13 @@ impl App {
                 let java_id = java.id.clone();
                 let weak_default = weak.clone();
                 let java_id_default = java.id.clone();
-                let mut title_row = div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .text_size(px(tokens::BODY_SIZE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal.text)
-                            .child(format!(
-                                "Java {} · {}",
-                                java.major_version, java.version
-                            )),
-                    );
+                let mut title_row = div().flex().items_center().gap(px(8.0)).child(
+                    div()
+                        .text_size(px(tokens::BODY_SIZE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(pal.text)
+                        .child(format!("Java {} · {}", java.major_version, java.version)),
+                );
                 if java.is_default {
                     title_row = title_row.child(badge(
                         t(lang, "ssettings_java_default"),
@@ -381,9 +388,7 @@ impl App {
                         !adding,
                     )
                     .on_click(move |_, window, cx| {
-                        let tx = weak_add
-                            .update(cx, |app, _| app.bg_tx.clone())
-                            .ok();
+                        let tx = weak_add.update(cx, |app, _| app.bg_tx.clone()).ok();
                         if let Some(tx) = tx {
                             crate::pickers::pick_file_async(
                                 crate::pickers::hwnd(window) as usize,
@@ -401,8 +406,12 @@ impl App {
                     r.child(spinner("settings_java_busy", 14.0, &pal))
                 });
             java_rows.push(
-                action_row(&pal, div().flex().items_center().child(row), !java_rows.is_empty())
-                    .into_any_element(),
+                action_row(
+                    &pal,
+                    div().flex().items_center().child(row),
+                    !java_rows.is_empty(),
+                )
+                .into_any_element(),
             );
         }
 
@@ -517,13 +526,18 @@ impl App {
                 &pal,
                 t(lang, "settings_console_autoscroll"),
                 t(lang, "settings_console_autoscroll_desc"),
-                toggle("settings_auto_scroll", auto_scroll, &pal, move |next, _, _, cx| {
-                    let _ = weak_auto.update(cx, |app, cx| {
-                        app.config.console_auto_scroll = next;
-                        app.save_and_note(cx);
-                        cx.notify();
-                    });
-                }),
+                toggle(
+                    "settings_auto_scroll",
+                    auto_scroll,
+                    &pal,
+                    move |next, _, _, cx| {
+                        let _ = weak_auto.update(cx, |app, cx| {
+                            app.config.console_auto_scroll = next;
+                            app.save_and_note(cx);
+                            cx.notify();
+                        });
+                    },
+                ),
                 false,
             )
             .into_any_element(),
@@ -531,13 +545,18 @@ impl App {
                 &pal,
                 t(lang, "settings_console_wordwrap"),
                 t(lang, "settings_console_wordwrap_desc"),
-                toggle("settings_word_wrap", word_wrap, &pal, move |next, _, _, cx| {
-                    let _ = weak_wrap.update(cx, |app, cx| {
-                        app.config.console_word_wrap = next;
-                        app.save_and_note(cx);
-                        cx.notify();
-                    });
-                }),
+                toggle(
+                    "settings_word_wrap",
+                    word_wrap,
+                    &pal,
+                    move |next, _, _, cx| {
+                        let _ = weak_wrap.update(cx, |app, cx| {
+                            app.config.console_word_wrap = next;
+                            app.save_and_note(cx);
+                            cx.notify();
+                        });
+                    },
+                ),
                 true,
             )
             .into_any_element(),
@@ -551,7 +570,10 @@ impl App {
             .map(|k| t(lang, k).to_string())
             .collect();
         let source_idx = index_of(&sources, &self.config.download_source);
-        let source_items: Vec<Segment> = source_labels.iter().map(|l| Segment::text(l.clone())).collect();
+        let source_items: Vec<Segment> = source_labels
+            .iter()
+            .map(|l| Segment::text(l.clone()))
+            .collect();
         let download_rows = vec![
             setting_row(
                 &pal,
@@ -565,7 +587,10 @@ impl App {
                     &pal,
                     true,
                     move |i, _, _, cx| {
-                        let source = sources.get(i).copied().unwrap_or(DownloadSource::VanillaApi);
+                        let source = sources
+                            .get(i)
+                            .copied()
+                            .unwrap_or(DownloadSource::VanillaApi);
                         let _ = weak_download.update(cx, |app, cx| {
                             app.config.download_source = source;
                             app.save_and_note(cx);
@@ -703,35 +728,32 @@ impl App {
             let applying = self.update_applying.clone();
             let available = self.update_available.clone();
             let status = self.settings_ui.update_status.clone();
-            let mut row = div()
-                .flex()
-                .items_center()
-                .gap(px(tokens::SPACE_2))
-                .child(
-                    button(
-                        "settings_check_now",
-                        t(lang, "settings_check_now"),
-                        Some(Icon::Refresh),
-                        ButtonVariant::Secondary,
-                        ButtonSize::Md,
-                        &pal,
-                        !checking && applying.is_none(),
-                    )
-                    .on_click(move |_, _, cx| {
-                        let _ = weak_now.update(cx, |app, cx| app.start_update_check(cx, true));
-                    }),
-                );
+            let mut row = div().flex().items_center().gap(px(tokens::SPACE_2)).child(
+                button(
+                    "settings_check_now",
+                    t(lang, "settings_check_now"),
+                    Some(Icon::Refresh),
+                    ButtonVariant::Secondary,
+                    ButtonSize::Md,
+                    &pal,
+                    !checking && applying.is_none(),
+                )
+                .on_click(move |_, _, cx| {
+                    let _ = weak_now.update(cx, |app, cx| app.start_update_check(cx, true));
+                }),
+            );
             if checking {
-                row = row.child(spinner("settings_update_check", 14.0, &pal)).child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(pal.text_secondary)
-                        .child(t(lang, "status_checking")),
-                );
+                row = row
+                    .child(spinner("settings_update_check", 14.0, &pal))
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(pal.text_secondary)
+                            .child(t(lang, "status_checking")),
+                    );
             } else if let Some((percent, message)) = applying {
                 row = row
-                                    .child(
-                    spinner("settings_update_apply", 14.0, &pal))
+                    .child(spinner("settings_update_apply", 14.0, &pal))
                     .child(progress_bar(percent / 100.0, 120.0, &pal))
                     .child(
                         div()
@@ -928,7 +950,12 @@ impl App {
                         continue;
                     }
                     let mut fresh = candidate;
-                    if self.config.java_installations.iter().any(|j| j.id == fresh.id) {
+                    if self
+                        .config
+                        .java_installations
+                        .iter()
+                        .any(|j| j.id == fresh.id)
+                    {
                         fresh.id = format!("{:08x}", chrono::Local::now().timestamp_subsec_nanos());
                     }
                     self.config.java_installations.push(fresh);

@@ -16,9 +16,9 @@ use sha2::{Digest, Sha256};
 use crate::api::{self, UPDATE_VERSION_URL};
 use crate::log;
 use crate::model::{APP_VERSION, UpdateAsset};
+use crate::mods::service::to_hex;
 use crate::paths::Paths;
 use crate::store;
-use crate::mods::service::to_hex;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const HELPER_FLAG: &str = "--apply-update";
@@ -89,18 +89,28 @@ pub fn sha256_file(path: &Path) -> io::Result<String> {
 
 /// Fetches the manifest; returns `Ok(None)` when the app is up to date.
 pub async fn check(client: &reqwest::Client) -> Result<Option<AvailableUpdate>, String> {
-    let text = tokio::time::timeout(Duration::from_secs(20), api::get_text(client, UPDATE_VERSION_URL))
-        .await
-        .map_err(|_| "update check timed out".to_string())?
-        .map_err(|e| format!("update check failed: {e}"))?;
+    let text = tokio::time::timeout(
+        Duration::from_secs(20),
+        api::get_text(client, UPDATE_VERSION_URL),
+    )
+    .await
+    .map_err(|_| "update check timed out".to_string())?
+    .map_err(|e| format!("update check failed: {e}"))?;
     let manifest: Manifest =
         serde_json::from_str(&text).map_err(|e| format!("invalid version manifest: {e}"))?;
-    let latest = manifest.latest_version.trim().trim_start_matches(['v', 'V']).to_string();
+    let latest = manifest
+        .latest_version
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .to_string();
     if latest.is_empty() {
         return Err("version manifest has no latestVersion".to_string());
     }
     if !is_newer_version(APP_VERSION, &latest) {
-        log::info("update", format!("no update: current {APP_VERSION} is up to date"));
+        log::info(
+            "update",
+            format!("no update: current {APP_VERSION} is up to date"),
+        );
         return Ok(None);
     }
     let required = is_newer_version(APP_VERSION, manifest.min_required_version.trim());
@@ -111,10 +121,18 @@ pub async fn check(client: &reqwest::Client) -> Result<Option<AvailableUpdate>, 
     if !api::is_allowed_remote_url(&asset.url) {
         return Err("update manifest points to a disallowed download URL".to_string());
     }
-    log::info("update", format!("update available: {latest} ({})", asset.url));
+    log::info(
+        "update",
+        format!("update available: {latest} ({})", asset.url),
+    );
     Ok(Some(AvailableUpdate {
         version: latest,
-        asset_name: asset.url.rsplit('/').next().unwrap_or("update.zip").to_string(),
+        asset_name: asset
+            .url
+            .rsplit('/')
+            .next()
+            .unwrap_or("update.zip")
+            .to_string(),
         url: asset.url.clone(),
         sha256: asset.sha256.clone(),
         changelog_url: manifest.changelog_url,
@@ -163,8 +181,8 @@ fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
         let mut out = File::create(&out_path).map_err(|e| format!("cannot write file: {e}"))?;
         let remaining = MAX_EXTRACTED_BYTES.saturating_sub(total);
         let mut limited = (&mut entry).take(remaining + 1);
-        let written = io::copy(&mut limited, &mut out)
-            .map_err(|e| format!("cannot extract file: {e}"))?;
+        let written =
+            io::copy(&mut limited, &mut out).map_err(|e| format!("cannot extract file: {e}"))?;
         if written > remaining {
             return Err("update archive exceeds extraction size limit".to_string());
         }
@@ -384,8 +402,8 @@ pub async fn apply<F: FnMut(f32, String)>(
     }
 
     progress(88.0, "update_extracting".to_string());
-    let app_exe = std::env::current_exe()
-        .map_err(|e| format!("cannot locate current executable: {e}"))?;
+    let app_exe =
+        std::env::current_exe().map_err(|e| format!("cannot locate current executable: {e}"))?;
     let exe_name = app_exe
         .file_name()
         .unwrap_or_else(|| OsStr::new("Konserva.exe"));
@@ -516,10 +534,7 @@ mod tests {
         fs::create_dir_all(&base).unwrap();
         fs::write(&archive, b"MZnew-exe").unwrap();
         extract_update(&archive, &dest, OsStr::new("Konserva.exe")).unwrap();
-        assert_eq!(
-            fs::read(dest.join("Konserva.exe")).unwrap(),
-            b"MZnew-exe"
-        );
+        assert_eq!(fs::read(dest.join("Konserva.exe")).unwrap(), b"MZnew-exe");
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -536,8 +551,14 @@ mod tests {
         let manifest: Manifest = serde_json::from_str(json).unwrap();
         assert_eq!(manifest.latest_version, "1.21.0");
         assert_eq!(manifest.min_required_version, "1.5.0");
-        assert_eq!(manifest.downloads["exe"].url, "https://example.invalid/Konserva.exe");
+        assert_eq!(
+            manifest.downloads["exe"].url,
+            "https://example.invalid/Konserva.exe"
+        );
         assert_eq!(manifest.changelog_url, "https://example.invalid/log");
-        assert!(is_newer_version(APP_VERSION, &manifest.min_required_version));
+        assert!(is_newer_version(
+            APP_VERSION,
+            &manifest.min_required_version
+        ));
     }
 }

@@ -26,8 +26,8 @@ pub mod input;
 pub mod layout;
 pub mod scroll;
 pub mod segmented;
-pub mod tokens;
 pub mod toggle;
+pub mod tokens;
 pub mod tooltip;
 
 pub use badge::{BADGE_HEIGHT, BadgeTone, badge};

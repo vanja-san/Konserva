@@ -147,7 +147,10 @@ fn svg_data_with_width(icon: Icon, width: f32) -> &'static [u8] {
     type WidthCache = Mutex<HashMap<(Icon, u32), &'static [u8]>>;
     static CACHE: OnceLock<WidthCache> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(data) = cache.lock().unwrap().get(&key) {
+    let mut guard = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(data) = guard.get(&key) {
         return data;
     }
     let text = String::from_utf8_lossy(base).replace(
@@ -155,7 +158,7 @@ fn svg_data_with_width(icon: Icon, width: f32) -> &'static [u8] {
         &format!("stroke-width=\"{width:.2}\""),
     );
     let leaked: &'static [u8] = Vec::leak(text.into_bytes());
-    cache.lock().unwrap().insert(key, leaked);
+    guard.insert(key, leaked);
     leaked
 }
 

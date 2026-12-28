@@ -1,7 +1,7 @@
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::model::{AppConfig, JavaInstallation};
@@ -173,7 +173,9 @@ fn new_java_id(path: &Path) -> String {
         .to_string_lossy()
         .to_ascii_lowercase()
         .bytes()
-        .fold(2166136261u32, |acc, b| (acc ^ b as u32).wrapping_mul(16777619));
+        .fold(2166136261u32, |acc, b| {
+            (acc ^ b as u32).wrapping_mul(16777619)
+        });
     format!("{:08x}", nanos ^ hash)
 }
 
@@ -295,7 +297,9 @@ unsafe fn collect_java_homes(
     depth: u32,
     out: &mut Vec<PathBuf>,
 ) {
-    use windows_sys::Win32::System::Registry::{KEY_READ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW};
+    use windows_sys::Win32::System::Registry::{
+        KEY_READ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW,
+    };
     unsafe {
         if let Some(home) = registry_query_string(key, "JavaHome")
             && let Some(exe) = java_exe_in_bin(&PathBuf::from(home).join("bin"))
@@ -358,9 +362,8 @@ fn registry_java_paths() -> Vec<PathBuf> {
         for (hive, subkey) in roots {
             let wide: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
             let mut key = std::ptr::null_mut();
-            let opened = unsafe {
-                RegOpenKeyExW(hive, wide.as_ptr(), 0, KEY_READ | view, &mut key)
-            };
+            let opened =
+                unsafe { RegOpenKeyExW(hive, wide.as_ptr(), 0, KEY_READ | view, &mut key) };
             if opened != 0 {
                 continue;
             }
@@ -487,9 +490,21 @@ mod tests {
 
     #[test]
     fn java_names_follow_vendor() {
-        assert_eq!(java_name_for(Path::new("C:/Program Files/Eclipse Adoptium/jdk-21/bin/javaw.exe"), 21), "Eclipse Adoptium");
-        assert_eq!(java_name_for(Path::new("C:/x/Microsoft/jdk/bin/java.exe"), 21), "Microsoft Java");
-        assert_eq!(java_name_for(Path::new("C:/tools/jdk/bin/javaw.exe"), 17), "Java 17");
+        assert_eq!(
+            java_name_for(
+                Path::new("C:/Program Files/Eclipse Adoptium/jdk-21/bin/javaw.exe"),
+                21
+            ),
+            "Eclipse Adoptium"
+        );
+        assert_eq!(
+            java_name_for(Path::new("C:/x/Microsoft/jdk/bin/java.exe"), 21),
+            "Microsoft Java"
+        );
+        assert_eq!(
+            java_name_for(Path::new("C:/tools/jdk/bin/javaw.exe"), 17),
+            "Java 17"
+        );
     }
 
     #[test]
