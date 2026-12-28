@@ -249,7 +249,16 @@ jobs:
         git diff --cached --quiet
         if ($LASTEXITCODE -eq 0) {
           Write-Host "version.json unchanged"
-        } else {
-          git commit -m "chore: update version manifest for v$env:RELEASE_VERSION"
-          git push
+          exit 0
         }
+        git commit -m "chore: update version manifest for v$env:RELEASE_VERSION"
+        if ($LASTEXITCODE -ne 0) { throw "Failed to commit version manifest" }
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+          # Main may have moved while the release was building.
+          git pull --rebase origin main
+          if ($LASTEXITCODE -ne 0) { throw "Failed to rebase version manifest commit" }
+          git push
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          Write-Host "Push rejected, retrying after rebase ($attempt/3)"
+        }
+        throw "Failed to push version manifest after 3 attempts"
