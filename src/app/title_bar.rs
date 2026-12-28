@@ -245,7 +245,7 @@ impl App {
                     true,
                     None,
                     move |_, window, cx| {
-                        let _ = weak.update(cx, |app, _| app.request_close(window));
+                        let _ = weak.update(cx, |app, cx| app.request_close(window, cx));
                     },
                 )
                 .window_control_area(WindowControlArea::Close)

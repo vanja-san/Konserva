@@ -498,13 +498,15 @@ impl ProcessManager {
         }
     }
 
-    /// Blocks until every server stops (up to 15s), then kills the rest.
-    pub fn shutdown_all(&mut self) {
+    /// Sends a graceful stop to ready servers and kills starting ones.
+    /// The returned token waits outside the UI thread.
+    pub fn begin_shutdown(&mut self) -> ShutdownToken {
+        let mut pids = Vec::new();
         for rt in self.runtimes.values_mut() {
             rt.manual_stop.store(true, Ordering::Relaxed);
-            if rt.pid.is_none() {
+            let Some(pid) = rt.pid else {
                 continue;
-            }
+            };
             if rt.ready {
                 if let Some(stdin) = &rt.stdin
                     && let Ok(mut s) = stdin.lock()
@@ -513,21 +515,15 @@ impl ProcessManager {
                     let _ = s.flush();
                 }
             } else {
-                kill_tree(rt.pid);
+                kill_tree(Some(pid));
             }
+            pids.push(pid);
         }
+        ShutdownToken { pids }
+    }
 
-        let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
-        while Instant::now() < deadline {
-            let alive = self
-                .runtimes
-                .values()
-                .any(|rt| rt.pid.map(pid_alive).unwrap_or(false));
-            if !alive {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
+    /// Clears process handles after shutdown completed.
+    pub fn finish_shutdown(&mut self) {
         for rt in self.runtimes.values_mut() {
             if let Some(pid) = rt.pid
                 && pid_alive(pid)
@@ -536,6 +532,33 @@ impl ProcessManager {
             }
             rt.pid = None;
             rt.stdin = None;
+        }
+    }
+}
+
+/// Handles for waiting until managed servers exit after `begin_shutdown`.
+pub struct ShutdownToken {
+    pids: Vec<u32>,
+}
+
+impl ShutdownToken {
+    pub fn is_empty(&self) -> bool {
+        self.pids.is_empty()
+    }
+
+    /// Waits up to `SHUTDOWN_TIMEOUT` for graceful exit, then kills survivors.
+    pub fn wait(self) {
+        let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+        while self.pids.iter().any(|pid| pid_alive(*pid)) {
+            if Instant::now() >= deadline {
+                for pid in self.pids {
+                    if pid_alive(pid) {
+                        kill_tree(Some(pid));
+                    }
+                }
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 }

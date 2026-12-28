@@ -126,6 +126,8 @@ pub struct App {
     started: Instant,
     /// Ask the next frame to close the window.
     pub(super) want_close: bool,
+    /// Background wait for managed servers to stop is running.
+    shutdown_in_progress: bool,
     /// gpui-base text editors keyed by field name.
     pub inputs: HashMap<String, Entity<InputState>>,
     pub textareas: HashMap<String, Entity<TextareaState>>,
@@ -243,16 +245,18 @@ impl App {
             })
             .detach();
 
-        // Close-to-tray: block the close and hide into the tray instead while the mode asks for it.
+        // Close-to-tray hides the window; otherwise stop servers in the background first.
         window.on_window_should_close(cx, move |window, cx| {
             let mut allow = true;
-            let _ = close_weak.update(cx, |app, _cx| {
+            let _ = close_weak.update(cx, |app, cx| {
                 if app.should_hide_on_close() {
                     app.in_tray = true;
                     app.restored_at = app.now();
                     crate::single::hide_window(window);
-                    allow = false;
+                } else {
+                    app.close_now(cx);
                 }
+                allow = false;
             });
             allow
         });
@@ -308,6 +312,7 @@ impl App {
             last_sys_refresh: 0.0,
             started: Instant::now(),
             want_close: false,
+            shutdown_in_progress: false,
             inputs: HashMap::new(),
             textareas: HashMap::new(),
             input_values: HashMap::new(),
@@ -406,21 +411,41 @@ impl App {
         }
     }
 
-    /// Closes the window after stopping every managed server.
-    pub fn close_now(&mut self, window: &mut Window) {
+    /// Stops every managed server and quits once the background wait completes.
+    pub fn close_now(&mut self, cx: &mut Context<Self>) {
+        if self.exiting && (self.shutdown_in_progress || self.processes.active_pids().is_empty()) {
+            return;
+        }
         self.exiting = true;
-        self.processes.shutdown_all();
-        window.remove_window();
+        let token = self.processes.begin_shutdown();
+        if token.is_empty() {
+            self.processes.finish_shutdown();
+            cx.quit();
+            return;
+        }
+        self.shutdown_in_progress = true;
+        let tx = self.bg_tx.clone();
+        std::thread::spawn(move || {
+            token.wait();
+            let _ = tx.send(crate::events::BgMsg::ShutdownDone);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn finish_exit(&mut self, cx: &mut Context<Self>) {
+        self.shutdown_in_progress = false;
+        self.processes.finish_shutdown();
+        cx.quit();
     }
 
     /// Requests a close from a click handler (respects close-to-tray).
-    pub fn request_close(&mut self, window: &mut Window) {
+    pub fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.should_hide_on_close() {
             self.in_tray = true;
             self.restored_at = self.now();
             crate::single::hide_window(window);
         } else {
-            self.close_now(window);
+            self.close_now(cx);
         }
     }
 
@@ -502,9 +527,7 @@ impl App {
         self.maybe_check_updates(cx);
         if self.want_close {
             self.want_close = false;
-            self.exiting = true;
-            self.processes.shutdown_all();
-            cx.quit();
+            self.close_now(cx);
         }
     }
 
@@ -782,9 +805,7 @@ impl Render for App {
         }
         if self.want_close {
             self.want_close = false;
-            self.exiting = true;
-            self.processes.shutdown_all();
-            cx.quit();
+            self.close_now(cx);
         }
         let pal = self.palette;
         let screen_key = match &self.screen {

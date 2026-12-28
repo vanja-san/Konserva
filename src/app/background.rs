@@ -222,6 +222,10 @@ impl App {
                 }
             }
             BgMsg::UpdateApplyDone(result) => self.on_update_applied(cx, result),
+            BgMsg::ShutdownDone => {
+                self.finish_exit(cx);
+                return;
+            }
         }
         self.maybe_start_pending_mods_update_all(cx);
     }
@@ -280,9 +284,7 @@ impl App {
         match result {
             Ok(()) => {
                 self.update_applying = Some((100.0, t(self.lang, "update_restarting").to_string()));
-                self.exiting = true;
-                self.processes.shutdown_all();
-                self.want_close = true;
+                self.close_now(cx);
             }
             Err(e) => {
                 self.update_applying = None;

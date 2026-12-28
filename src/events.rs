@@ -95,6 +95,8 @@ pub enum BgMsg {
     },
     /// Result of the native Java executable dialog, sent from the picker thread.
     JavaFilePicked(Option<PathBuf>),
+    /// All managed servers have stopped or been killed; the app may exit.
+    ShutdownDone,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
