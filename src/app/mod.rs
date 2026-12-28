@@ -175,7 +175,15 @@ impl App {
             }
         };
         let (bg_tx, mut bg_rx) = tokio::sync::mpsc::unbounded_channel::<crate::events::BgMsg>();
-        let http = crate::api::build_client();
+        let http = match crate::api::build_client() {
+            Ok(http) => http,
+            Err(e) => {
+                crate::log::error("main", &e);
+                crate::single::show_fatal_error(&format!(
+                    "Konserva could not initialize networking.\n\n{e}"
+                ));
+            }
+        };
 
         let (upnp_tx, upnp_rx) = std::sync::mpsc::channel::<UpnpCmd>();
         background::spawn_upnp_worker(upnp_rx, bg_tx.clone());

@@ -2,8 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::mpsc::UnboundedSender;
@@ -18,6 +18,37 @@ use crate::paths::Paths;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
+
+static INSTALLER_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Removes a temporary installer jar on every return path, including cancellation.
+struct TempFile(PathBuf);
+
+impl TempFile {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn installer_temp_file_in(dir: &Path, label: &str) -> TempFile {
+    let seq = INSTALLER_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let name = format!("{label}-{}-{nanos:x}-{seq}.jar", std::process::id());
+    TempFile(dir.join(name))
+}
+
+fn installer_temp_file(label: &str) -> TempFile {
+    installer_temp_file_in(&Paths::get().downloads_dir(), label)
+}
 
 #[derive(Clone)]
 pub struct Reporter {
@@ -171,28 +202,20 @@ async fn download_first(
 }
 
 /// Checks an installer jar against the `.sha1` file on its Maven host.
-/// When the host publishes no checksum, the install continues with a warning.
+/// Refuses to run an installer whose checksum cannot be verified.
 async fn verify_installer_checksum(
     client: &reqwest::Client,
     url: &str,
     path: &Path,
 ) -> Result<(), String> {
-    match api::fetch_maven_sha1(client, url).await {
-        Some(expected) => {
-            if let Err(e) = api::verify_file_sha1(path, &expected, None).await {
-                let _ = tokio::fs::remove_file(path).await;
-                return Err(e);
-            }
-            Ok(())
-        }
-        None => {
-            log::warn(
-                "installer",
-                format!("no SHA-1 published for {url}; installer not verified"),
-            );
-            Ok(())
-        }
+    let Some(expected) = api::fetch_maven_sha1(client, url).await else {
+        return Err(format!("err_checksum_missing|no SHA-1 published for {url}"));
+    };
+    if let Err(e) = api::verify_file_sha1(path, &expected, None).await {
+        let _ = tokio::fs::remove_file(path).await;
+        return Err(e);
     }
+    Ok(())
 }
 
 async fn install_vanilla(
@@ -342,19 +365,23 @@ async fn install_quilt(
     cancel: &Arc<AtomicBool>,
 ) -> Result<(), String> {
     reporter.status("installer_fetch_quilt_installer", Some(3.0));
-    let (installer_url, _installer_version) = api::fetch_quilt_installer(client).await?;
-    let installer_path = Paths::get().downloads_dir().join("quilt-installer.jar");
+    let installer = api::fetch_quilt_installer(client).await?;
+    let installer_file = installer_temp_file("quilt-installer");
+    let installer_path = installer_file.path();
     download_range(
         client,
-        &installer_url,
-        &installer_path,
+        &installer.url,
+        installer_path,
         (5.0, 20.0),
         "quilt-installer.jar",
         reporter,
         cancel,
     )
     .await?;
-    verify_installer_checksum(client, &installer_url, &installer_path).await?;
+    match installer.sha1.as_deref() {
+        Some(sha1) => api::verify_file_sha1(installer_path, sha1, None).await?,
+        None => verify_installer_checksum(client, &installer.url, installer_path).await?,
+    }
 
     let required = java::required_java_major(&server.mc_version);
     let java = java::executable_for_major(config, required);
@@ -368,7 +395,7 @@ async fn install_quilt(
         "--download-server".to_string(),
     ];
     let result = run_java_process(&java, &args, dir, reporter, cancel).await?;
-    let _ = fs::remove_file(&installer_path);
+    drop(installer_file);
 
     // Quilt installs into `server\`; move the files up into the server folder.
     let nested = dir.join("server");
@@ -449,19 +476,20 @@ async fn install_forge(
         server.mod_loader.loader_version.as_deref(),
     )
     .await?;
-    let installer_path = Paths::get().downloads_dir().join("forge-installer.jar");
+    let installer_file = installer_temp_file("forge-installer");
+    let installer_path = installer_file.path();
     let urls = api::forge_installer_urls(&server.mc_version, &version);
     let installer_url = download_first(
         client,
         &urls,
-        &installer_path,
+        installer_path,
         (5.0, 25.0),
         "forge-installer.jar",
         reporter,
         cancel,
     )
     .await?;
-    verify_installer_checksum(client, &installer_url, &installer_path).await?;
+    verify_installer_checksum(client, &installer_url, installer_path).await?;
 
     let required = java::required_java_major(&server.mc_version);
     let java = java::executable_for_major(config, required);
@@ -472,7 +500,7 @@ async fn install_forge(
         "--installServer".to_string(),
     ];
     let result = run_java_process(&java, &args, dir, reporter, cancel).await?;
-    let _ = fs::remove_file(&installer_path);
+    drop(installer_file);
 
     let has_forge = dir.join("run.bat").exists()
         || dir.join("libraries").is_dir()
@@ -549,19 +577,20 @@ async fn install_neoforge(
         server.mod_loader.loader_version.as_deref(),
     )
     .await?;
-    let installer_path = Paths::get().downloads_dir().join("neoforge-installer.jar");
+    let installer_file = installer_temp_file("neoforge-installer");
+    let installer_path = installer_file.path();
     let urls = api::neoforge_installer_urls(&server.mc_version, &version);
     let installer_url = download_first(
         client,
         &urls,
-        &installer_path,
+        installer_path,
         (5.0, 25.0),
         "neoforge-installer.jar",
         reporter,
         cancel,
     )
     .await?;
-    verify_installer_checksum(client, &installer_url, &installer_path).await?;
+    verify_installer_checksum(client, &installer_url, installer_path).await?;
 
     let required = java::required_java_major(&server.mc_version);
     let java = java::executable_for_major(config, required);
@@ -572,7 +601,7 @@ async fn install_neoforge(
         "--installServer".to_string(),
     ];
     let result = run_java_process(&java, &args, dir, reporter, cancel).await?;
-    let _ = fs::remove_file(&installer_path);
+    drop(installer_file);
 
     let has_neoforge = dir.join("run.bat").exists()
         || dir.join("libraries").is_dir()
@@ -914,6 +943,26 @@ mod tests {
         fs::write(nested.join("win_args.txt"), "x").unwrap();
         let found = find_file(&dir, |n: &str| n == "win_args.txt");
         assert!(found.is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn temp_installer_is_unique_and_removed_on_drop() {
+        let dir = std::env::temp_dir().join(format!(
+            "konserva-installer-temp-{}-{}",
+            std::process::id(),
+            chrono::Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let first = installer_temp_file_in(&dir, "forge-installer");
+        let second = installer_temp_file_in(&dir, "forge-installer");
+        assert_ne!(first.path(), second.path());
+        assert_eq!(first.path().parent(), Some(dir.as_path()));
+        fs::write(first.path(), b"jar").unwrap();
+        let path = first.path().to_path_buf();
+        drop(first);
+        assert!(!path.exists());
+        drop(second);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,4 +1,5 @@
-use std::net::IpAddr;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,37 +48,116 @@ pub fn is_allowed_remote_url(raw: &str) -> bool {
     };
     let host = host.trim_matches(['[', ']']).trim_end_matches('.');
     if let Ok(ip) = host.parse::<IpAddr>() {
-        return match ip {
-            IpAddr::V4(v4) => {
-                !(v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast()
-                    || v4.is_multicast())
-            }
-            IpAddr::V6(v6) => {
-                if let Some(v4) = v6.to_ipv4_mapped() {
-                    return !(v4.is_loopback()
-                        || v4.is_private()
-                        || v4.is_link_local()
-                        || v4.is_unspecified()
-                        || v4.is_broadcast()
-                        || v4.is_multicast());
-                }
-                let first = v6.segments()[0];
-                !(v6.is_loopback()
-                    || v6.is_unspecified()
-                    || (first & 0xfe00) == 0xfc00
-                    || (first & 0xffc0) == 0xfe80)
-            }
-        };
+        return is_allowed_remote_ip(ip);
     }
     let lower = host.to_ascii_lowercase();
     !(lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local"))
 }
 
-pub fn build_client() -> reqwest::Client {
+/// Rejects loopback, private, link-local, CGNAT, documentation and other
+/// non-global addresses. Used for URL literals and every resolved DNS answer.
+pub fn is_allowed_remote_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_allowed_remote_ipv4(v4),
+        IpAddr::V6(v6) => is_allowed_remote_ipv6(v6),
+    }
+}
+
+fn is_allowed_remote_ipv4(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    let special = a == 0
+        || a == 10
+        || a == 127
+        || a >= 224
+        || (a == 100 && (64..=127).contains(&b))
+        || (a == 169 && b == 254)
+        || (a == 172 && (16..=31).contains(&b))
+        || (a == 192 && b == 0 && (c == 0 || c == 2))
+        || (a == 192 && b == 88 && c == 99)
+        || (a == 192 && b == 168)
+        || (a == 198 && (b == 18 || b == 19))
+        || (a == 198 && b == 51 && c == 100)
+        || (a == 203 && b == 0 && c == 113);
+    !special
+}
+
+fn is_allowed_remote_ipv6(ip: Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_allowed_remote_ipv4(v4);
+    }
+    let segments = ip.segments();
+    let first = segments[0];
+    let second = segments[1];
+    // Only global unicast 2000::/3; this also drops loopback, ULA, link-local and multicast.
+    if first & 0xe000 != 0x2000 {
+        return false;
+    }
+    let special = first == 0x2001
+        && (second == 0x0db8
+            || second == 0
+            || second == 0x0002
+            || (second & 0xfff0) == 0x0010
+            || (second & 0xfff0) == 0x0020);
+    !special && first != 0x2002
+}
+
+/// Resolves hostnames and refuses any non-public answer. Checking at connect
+/// time closes the DNS-rebinding gap left by syntactic URL checks.
+struct SafeResolver;
+
+impl reqwest::dns::Resolve for SafeResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name
+            .as_str()
+            .trim_matches(['[', ']'])
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        let future: reqwest::dns::Resolving = Box::pin(async move {
+            if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
+                return Err(
+                    io::Error::new(io::ErrorKind::PermissionDenied, "disallowed host").into(),
+                );
+            }
+            if let Ok(ip) = host.parse::<IpAddr>() {
+                if !is_allowed_remote_ip(ip) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "disallowed address",
+                    )
+                    .into());
+                }
+                let addrs: reqwest::dns::Addrs = Box::new(std::iter::once(SocketAddr::new(ip, 0)));
+                return Ok(addrs);
+            }
+            let lookup = host.clone();
+            let resolved = tokio::task::spawn_blocking(move || {
+                (lookup.as_str(), 0u16)
+                    .to_socket_addrs()
+                    .map(|addrs| addrs.collect::<Vec<_>>())
+            })
+            .await
+            .map_err(|e| io::Error::other(format!("DNS task failed: {e}")))?
+            .map_err(|e| io::Error::new(e.kind(), format!("DNS lookup failed: {e}")))?;
+            if resolved.is_empty() {
+                return Err(
+                    io::Error::new(io::ErrorKind::NotFound, "host has no addresses").into(),
+                );
+            }
+            if resolved.iter().any(|addr| !is_allowed_remote_ip(addr.ip())) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "host resolves to a non-public address",
+                )
+                .into());
+            }
+            let addrs: reqwest::dns::Addrs = Box::new(resolved.into_iter());
+            Ok(addrs)
+        });
+        future
+    }
+}
+
+pub fn build_client() -> Result<reqwest::Client, String> {
     let redirect = reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() >= 5 {
             return attempt.error("too many redirects");
@@ -92,8 +172,9 @@ pub fn build_client() -> reqwest::Client {
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(300))
         .redirect(redirect)
+        .dns_resolver(SafeResolver)
         .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+        .map_err(|e| format!("failed to initialize HTTP client: {e}"))
 }
 
 async fn read_limited_text(resp: reqwest::Response) -> Result<String, String> {
@@ -115,13 +196,26 @@ pub async fn get_text(client: &reqwest::Client, url: &str) -> Result<String, Str
     }
     let mut last_err = String::from("err_network|request failed");
     for attempt in 0..3 {
-        match client.get(url).send().await {
-            Ok(resp) if resp.status().is_success() => match read_limited_text(resp).await {
-                Ok(text) => return Ok(text),
-                Err(e) => last_err = e,
-            },
-            Ok(resp) => last_err = format!("err_network|HTTP {}", resp.status()),
-            Err(e) => last_err = format!("err_network|{e}"),
+        let outcome = match client.get(url).send().await {
+            Ok(resp) if resp.status().is_success() => read_limited_text(resp).await,
+            Ok(resp) => {
+                let status = resp.status();
+                let err = format!("err_network|HTTP {status}");
+                if !(status.is_server_error() || status.as_u16() == 408 || status.as_u16() == 429) {
+                    return Err(err);
+                }
+                Err(err)
+            }
+            Err(e) => Err(format!("err_network|{e}")),
+        };
+        match outcome {
+            Ok(text) => return Ok(text),
+            Err(e) => {
+                if e.starts_with("err_download_too_large") || e.starts_with("err_server_response") {
+                    return Err(e);
+                }
+                last_err = e;
+            }
         }
         if attempt < 2 {
             tokio::time::sleep(Duration::from_millis(400 * (attempt + 1) as u64)).await;
@@ -333,9 +427,19 @@ pub async fn fetch_quilt_loaders(
     Ok(stable)
 }
 
-pub async fn fetch_quilt_installer(client: &reqwest::Client) -> Result<(String, String), String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuiltInstaller {
+    pub url: String,
+    pub sha1: Option<String>,
+}
+
+pub async fn fetch_quilt_installer(client: &reqwest::Client) -> Result<QuiltInstaller, String> {
     let url = format!("{QUILT_META}/versions/installer");
     let value: Value = get_json(client, &url).await?;
+    parse_quilt_installer(&value)
+}
+
+fn parse_quilt_installer(value: &Value) -> Result<QuiltInstaller, String> {
     let first = value
         .get(0)
         .ok_or_else(|| "err_server_response|no quilt installer".to_string())?;
@@ -344,15 +448,14 @@ pub async fn fetch_quilt_installer(client: &reqwest::Client) -> Result<(String, 
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    let version = first
-        .get("version")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
     if url.is_empty() {
         return Err("err_server_response|quilt installer has no url".to_string());
     }
-    Ok((url, version))
+    let sha1 = first
+        .pointer("/hashes/sha1")
+        .and_then(|v| v.as_str())
+        .and_then(parse_sha1_text);
+    Ok(QuiltInstaller { url, sha1 })
 }
 
 // ---------- Forge / NeoForge ----------
@@ -775,6 +878,100 @@ mod tests {
         assert!(!is_allowed_remote_url("https://[::ffff:127.0.0.1]/file"));
         assert!(!is_allowed_remote_url("https://[::ffff:10.0.0.5]/file"));
         assert!(is_allowed_remote_url("https://example.com./file"));
+    }
+
+    #[test]
+    fn rejects_non_global_ips() {
+        for ip in [
+            "0.0.0.0",
+            "10.0.0.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.1.1",
+            "172.16.0.1",
+            "192.0.0.1",
+            "192.0.2.1",
+            "192.88.99.1",
+            "192.168.1.1",
+            "198.18.0.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "224.0.0.1",
+            "240.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "::ffff:127.0.0.1",
+            "64:ff9b::1",
+            "2001::1",
+            "2001:db8::1",
+            "2002::1",
+            "fc00::1",
+            "fe80::1",
+            "ff02::1",
+        ] {
+            assert!(
+                !is_allowed_remote_ip(ip.parse().unwrap()),
+                "expected {ip} to be blocked"
+            );
+        }
+        for ip in [
+            "1.1.1.1",
+            "8.8.8.8",
+            "93.184.216.34",
+            "::ffff:8.8.8.8",
+            "2001:4860:4860::8888",
+            "2606:4700:4700::1111",
+        ] {
+            assert!(
+                is_allowed_remote_ip(ip.parse().unwrap()),
+                "expected {ip} to be allowed"
+            );
+        }
+    }
+
+    #[test]
+    fn resolver_rejects_private_literals_and_accepts_public_ip() {
+        use reqwest::dns::Resolve as _;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let resolver = SafeResolver;
+        let resolve = |host: &str| -> Result<Vec<SocketAddr>, String> {
+            let Ok(name) = host.parse::<reqwest::dns::Name>() else {
+                return Err("invalid name".to_string());
+            };
+            runtime
+                .block_on(resolver.resolve(name))
+                .map(|addrs| addrs.collect())
+                .map_err(|e| e.to_string())
+        };
+        assert!(resolve("127.0.0.1").is_err());
+        assert!(resolve("localhost").is_err());
+        assert_eq!(
+            resolve("8.8.8.8").unwrap(),
+            vec![SocketAddr::new("8.8.8.8".parse().unwrap(), 0)]
+        );
+    }
+
+    #[test]
+    fn quilt_installer_parsing_keeps_sha1() {
+        let value: Value = serde_json::from_str(
+            r#"[{"url":"https://maven.quiltmc.org/repository/release/quilt-installer.jar",
+                 "hashes":{"sha1":"E4C4E80C91C94D999FFE3468EC2043792B841051"}}]"#,
+        )
+        .unwrap();
+        let parsed = parse_quilt_installer(&value).unwrap();
+        assert_eq!(
+            parsed.url,
+            "https://maven.quiltmc.org/repository/release/quilt-installer.jar"
+        );
+        assert_eq!(
+            parsed.sha1.as_deref(),
+            Some("e4c4e80c91c94d999ffe3468ec2043792b841051")
+        );
+        let missing = parse_quilt_installer(&serde_json::json!([]));
+        assert!(missing.is_err());
     }
 
     #[test]

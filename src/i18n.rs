@@ -204,6 +204,10 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Файл превышает допустимый размер",
         ),
         "err_download_corrupt" => ("Downloaded file is corrupted", "Скачанный файл повреждён"),
+        "err_checksum_missing" => (
+            "Could not verify the installer checksum",
+            "Не удалось проверить контрольную сумму установщика",
+        ),
         "err_install_files" => (
             "Failed to write server files",
             "Не удалось записать файлы сервера",
