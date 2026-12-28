@@ -155,7 +155,7 @@ impl App {
                         .justify_center()
                         .rounded(px(6.0))
                         .bg(pal.accent_soft())
-                        .child(icons::icon(Icon::Cube, 13.0, pal.accent, 2.0).into_any_element()),
+                        .child(icons::icon(Icon::App, 13.0, pal.accent, 2.0).into_any_element()),
                 )
                 .child(
                     div()
