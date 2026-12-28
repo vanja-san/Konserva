@@ -22,6 +22,7 @@ mod store;
 mod theme;
 mod tray;
 mod update;
+mod updater;
 mod upnp;
 
 use gpui::{AppContext as _, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
@@ -29,9 +30,6 @@ use gpui_platform::application;
 use paths::Paths;
 
 fn main() {
-    if update::run_helper_if_requested() {
-        return;
-    }
     let paths = Paths::init();
     if let Err(e) = paths.ensure_dirs() {
         eprintln!("failed to create data directories: {e}");

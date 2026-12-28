@@ -48,7 +48,7 @@ Create, run, and manage local Minecraft servers without editing config files by 
 
 ## Download
 
-Get `konserva-v<version>.exe` from [Releases](https://github.com/vanja-san/Konserva.Rust/releases/latest) and run it. No installer is required.
+Get `konserva-v<version>.zip` from [Releases](https://github.com/vanja-san/Konserva.Rust/releases/latest), extract it, and run `konserva.exe`. Keep `konserva-updater.exe` next to it: the app uses it for self-updates. No installer is required.
 
 ## Data location
 
