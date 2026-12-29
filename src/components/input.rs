@@ -2,8 +2,8 @@
 //! wrapping gpui-base's Input / Textarea editors (editing, selection, IME).
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, Entity, EntityId, IntoElement, Stateful, Window, div,
-    prelude::*, px,
+    App, ClickEvent, Div, ElementId, Entity, EntityId, IntoElement, MouseButton, Stateful, Window,
+    div, prelude::*, px,
 };
 use gpui_base::input::{Input, InputState, Textarea, TextareaState};
 
@@ -172,6 +172,12 @@ pub fn textarea_field(
                 s
             } else {
                 s.border_color(pal.border_strong)
+            }
+        })
+        .on_mouse_down(MouseButton::Left, {
+            let state = state.clone();
+            move |_, window, cx| {
+                state.update(cx, |state, cx| state.focus(window, cx));
             }
         })
         .child(Textarea::new(state))
