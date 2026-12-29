@@ -9,7 +9,7 @@ use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::tokens;
 use crate::components::{
     Segment, dropdown, footer_bar, input_field, scroll_area, section, segmented, setting_row,
-    toggle,
+    toggle, tooltip,
 };
 use crate::i18n::{Lang, t};
 use crate::icons::Icon;
@@ -216,12 +216,62 @@ impl App {
         let sid_save = server_id.to_string();
         let sid_reload = server_id.to_string();
         let sid_reset = server_id.to_string();
-        let mut footer_row = div()
-            .flex_1()
+        let status_el = if let Some((text, tone)) = &status {
+            let color = match tone {
+                StatusTone::Good => pal.success,
+                StatusTone::Info => pal.text_secondary,
+                StatusTone::Error => pal.danger,
+            };
+            div()
+                .min_w(px(0.0))
+                .flex_1()
+                .text_size(px(tokens::CAPTION_SIZE))
+                .text_color(color)
+                .child(text.clone())
+        } else {
+            div().flex_1()
+        };
+        let actions = div()
+            .flex_none()
             .flex()
             .items_center()
-            .justify_end()
             .gap(px(tokens::SPACE_2))
+            .child(
+                button(
+                    "prop_reset_btn",
+                    "",
+                    Some(Icon::Reset),
+                    ButtonVariant::Icon,
+                    ButtonSize::Md,
+                    &pal,
+                    true,
+                )
+                .tooltip(tooltip(t(lang, "prop_reset_btn"), &pal))
+                .on_click(move |_, _, cx| {
+                    let sid = sid_reset.clone();
+                    let _ = weak_reset.update(cx, |app, cx| {
+                        app.request_reload_properties(&sid, true, cx);
+                    });
+                }),
+            )
+            .child(
+                button(
+                    "prop_reload",
+                    "",
+                    Some(Icon::Refresh),
+                    ButtonVariant::Icon,
+                    ButtonSize::Md,
+                    &pal,
+                    true,
+                )
+                .tooltip(tooltip(t(lang, "prop_reload"), &pal))
+                .on_click(move |_, _, cx| {
+                    let sid = sid_reload.clone();
+                    let _ = weak_reload.update(cx, |app, cx| {
+                        app.request_reload_properties(&sid, false, cx);
+                    });
+                }),
+            )
             .child(
                 button(
                     "prop_save",
@@ -239,54 +289,15 @@ impl App {
                         cx.notify();
                     });
                 }),
-            )
-            .child(
-                button(
-                    "prop_reload",
-                    t(lang, "prop_reload"),
-                    None,
-                    ButtonVariant::Secondary,
-                    ButtonSize::Md,
-                    &pal,
-                    true,
-                )
-                .on_click(move |_, _, cx| {
-                    let sid = sid_reload.clone();
-                    let _ = weak_reload.update(cx, |app, cx| {
-                        app.request_reload_properties(&sid, false, cx);
-                    });
-                }),
-            )
-            .child(
-                button(
-                    "prop_reset_btn",
-                    t(lang, "prop_reset_btn"),
-                    None,
-                    ButtonVariant::Secondary,
-                    ButtonSize::Md,
-                    &pal,
-                    true,
-                )
-                .on_click(move |_, _, cx| {
-                    let sid = sid_reset.clone();
-                    let _ = weak_reset.update(cx, |app, cx| {
-                        app.request_reload_properties(&sid, true, cx);
-                    });
-                }),
             );
-        if let Some((text, tone)) = &status {
-            let color = match tone {
-                StatusTone::Good => pal.success,
-                StatusTone::Info => pal.text_secondary,
-                StatusTone::Error => pal.danger,
-            };
-            footer_row = footer_row.child(
-                div()
-                    .text_size(px(tokens::CAPTION_SIZE))
-                    .text_color(color)
-                    .child(text.clone()),
-            );
-        }
+        let footer_row = div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(tokens::SPACE_2))
+            .child(status_el)
+            .child(actions);
         let footer = footer_bar(&pal, footer_row);
 
         // ---------- Sections ----------
