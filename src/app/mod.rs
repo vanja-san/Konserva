@@ -111,7 +111,6 @@ pub struct App {
     /// Progress and status line while an update is being downloaded/applied.
     pub update_applying: Option<(f32, String)>,
     pub(super) update_checked_once: bool,
-    pub(super) last_check_attempt: Option<chrono::DateTime<chrono::Utc>>,
     pub(super) in_tray: bool,
     pub(super) restored_at: f64,
     applied_dark: Option<bool>,
@@ -306,7 +305,6 @@ impl App {
             update_check_manual: false,
             update_applying: None,
             update_checked_once: false,
-            last_check_attempt: None,
             in_tray: false,
             restored_at: 0.0,
             applied_dark: Some(palette.is_dark),

@@ -184,10 +184,6 @@ fn default_java_path() -> String {
     "java".to_string()
 }
 
-fn default_update_interval() -> u32 {
-    24
-}
-
 fn default_auto_restart_delay() -> u32 {
     5
 }
@@ -209,12 +205,10 @@ pub struct AppConfig {
     pub default_ram_min: u32,
     pub default_ram_max: u32,
     pub check_updates: bool,
-    pub update_check_interval_hours: u32,
     pub minimize_to_tray_mode: MinimizeToTrayMode,
     pub download_source: DownloadSource,
     pub console_auto_scroll: bool,
     pub console_word_wrap: bool,
-    pub last_update_check: Option<String>,
     pub recent_servers: Vec<String>,
 }
 
@@ -229,12 +223,10 @@ impl Default for AppConfig {
             default_ram_min: default_ram_min(),
             default_ram_max: default_ram_max(),
             check_updates: false,
-            update_check_interval_hours: default_update_interval(),
             minimize_to_tray_mode: MinimizeToTrayMode::None,
             download_source: DownloadSource::VanillaApi,
             console_auto_scroll: true,
             console_word_wrap: false,
-            last_update_check: None,
             recent_servers: Vec::new(),
         }
     }

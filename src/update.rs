@@ -18,7 +18,6 @@ use crate::log;
 use crate::model::APP_VERSION;
 use crate::mods::service::to_hex;
 use crate::paths::Paths;
-use crate::store;
 use crate::updater::{DOWNLOAD_FILE_NAME, HELPER_ACK, HELPER_ENV, UpdateRequest};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -380,14 +379,6 @@ pub async fn apply<F: FnMut(f32, String)>(
     }
     log::info("update", "update helper launched");
     Ok(())
-}
-
-/// Stores the last successful check time in `konserva.json`.
-pub fn record_check(config: &mut crate::model::AppConfig) {
-    config.last_update_check = Some(chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string());
-    if let Err(e) = store::save_config(config) {
-        log::warn("update", format!("failed to save last update check: {e}"));
-    }
 }
 
 #[cfg(test)]

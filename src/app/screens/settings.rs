@@ -23,7 +23,6 @@ use crate::model::{
 use crate::paths::Paths;
 use crate::theme;
 
-const UPDATE_INTERVALS: [u32; 8] = [1, 2, 6, 12, 24, 48, 72, 168];
 const SAVED_NOTICE_SECS: f64 = 2.5;
 
 #[derive(Default)]
@@ -86,14 +85,6 @@ impl SettingsUi {
             update_status: None,
             saved: SavedMarks::default(),
         }
-    }
-}
-
-fn interval_label(lang: Lang, hours: u32) -> String {
-    if hours >= 24 && hours.is_multiple_of(24) {
-        t_fmt(lang, "settings_days", &[&(hours / 24).to_string()])
-    } else {
-        t_fmt(lang, "settings_hours", &[&hours.to_string()])
     }
 }
 
@@ -652,62 +643,19 @@ impl App {
         // ================= Updates =================
         let weak_check = weak.clone();
         let check_updates = self.config.check_updates;
-        let scheduled = check_updates && self.config.update_check_interval_hours > 0;
-        let mode_idx = if !check_updates {
-            0
-        } else if scheduled {
-            2
-        } else {
-            1
-        };
-        let mode_labels: Vec<String> = vec![
-            t(lang, "settings_check_off").to_string(),
-            t(lang, "settings_on_launch").to_string(),
-            t(lang, "settings_scheduled").to_string(),
-        ];
-        let mode_width = dropdown_width(&mode_labels);
-        let weak_check_open = weak.clone();
         let mut update_rows = vec![
             setting_row(
                 &pal,
                 t(lang, "settings_check_updates"),
                 t(lang, "settings_check_updates_desc"),
-                dropdown(
-                    "settings_check_mode",
-                    mode_labels[mode_idx].clone(),
-                    mode_idx,
-                    mode_width,
-                    mode_labels,
-                    self.open_popup == Some("settings_check_mode"),
+                toggle(
+                    "settings_check_updates",
+                    check_updates,
                     &pal,
-                    true,
-                    move |open, _, cx| {
-                        let _ = weak_check_open.update(cx, |app, cx| {
-                            if open {
-                                app.open_popup = Some("settings_check_mode");
-                            } else if app.open_popup == Some("settings_check_mode") {
-                                app.open_popup = None;
-                            }
-                            cx.notify();
-                        });
-                    },
-                    move |i, _, cx| {
+                    move |next, _, _, cx| {
                         let _ = weak_check.update(cx, |app, cx| {
-                            match i {
-                                0 => app.config.check_updates = false,
-                                1 => {
-                                    app.config.check_updates = true;
-                                    app.config.update_check_interval_hours = 0;
-                                }
-                                _ => {
-                                    app.config.check_updates = true;
-                                    if app.config.update_check_interval_hours == 0 {
-                                        app.config.update_check_interval_hours = 24;
-                                    }
-                                }
-                            }
+                            app.config.check_updates = next;
                             app.save_and_note(cx, "updates");
-                            app.open_popup = None;
                             cx.notify();
                         });
                     },
@@ -716,57 +664,6 @@ impl App {
             )
             .into_any_element(),
         ];
-        if scheduled {
-            let current = self.config.update_check_interval_hours;
-            let labels: Vec<String> = UPDATE_INTERVALS
-                .iter()
-                .map(|h| interval_label(lang, *h))
-                .collect();
-            let idx = UPDATE_INTERVALS
-                .iter()
-                .position(|h| *h == current)
-                .unwrap_or(4);
-            let weak_open = weak.clone();
-            let weak_pick = weak.clone();
-            update_rows.push(
-                setting_row(
-                    &pal,
-                    t(lang, "settings_check_interval"),
-                    t(lang, "settings_check_interval_desc"),
-                    dropdown(
-                        "settings_check_interval",
-                        labels[idx].clone(),
-                        idx,
-                        160.0,
-                        labels,
-                        self.open_popup == Some("settings_check_interval"),
-                        &pal,
-                        true,
-                        move |open, _, cx| {
-                            let _ = weak_open.update(cx, |app, cx| {
-                                if open {
-                                    app.open_popup = Some("settings_check_interval");
-                                } else if app.open_popup == Some("settings_check_interval") {
-                                    app.open_popup = None;
-                                }
-                                cx.notify();
-                            });
-                        },
-                        move |i, _, cx| {
-                            let hours = UPDATE_INTERVALS.get(i).copied().unwrap_or(24);
-                            let _ = weak_pick.update(cx, |app, cx| {
-                                app.config.update_check_interval_hours = hours;
-                                app.save_and_note(cx, "updates");
-                                app.open_popup = None;
-                                cx.notify();
-                            });
-                        },
-                    ),
-                    true,
-                )
-                .into_any_element(),
-            );
-        }
         {
             let weak_now = weak.clone();
             let weak_apply = weak.clone();

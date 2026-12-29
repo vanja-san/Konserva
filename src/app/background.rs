@@ -239,35 +239,32 @@ impl App {
         let now = self.now();
         let lang = self.lang;
         match result {
-            Ok(found) => {
-                crate::update::record_check(&mut self.config);
-                match found {
-                    Some(update) => {
-                        self.settings_ui.update_status = None;
-                        let msg = t_fmt(lang, "settings_update_available", &[&update.version]);
-                        let required = update.required;
-                        let is_new = self
-                            .update_available
-                            .as_ref()
-                            .map(|u| u.version != update.version)
-                            .unwrap_or(true);
-                        self.update_available = Some(update);
-                        if required {
-                            self.update_confirm = true;
-                        } else if is_new {
-                            self.push_toast(cx, ToastKind::Info, msg);
-                        }
-                    }
-                    None => {
-                        self.update_available = None;
-                        self.settings_ui.update_status =
-                            Some(Note::key("status_up_to_date", true, now));
-                        if self.update_check_manual {
-                            self.push_toast(cx, ToastKind::Success, t(lang, "status_up_to_date"));
-                        }
+            Ok(found) => match found {
+                Some(update) => {
+                    self.settings_ui.update_status = None;
+                    let msg = t_fmt(lang, "settings_update_available", &[&update.version]);
+                    let required = update.required;
+                    let is_new = self
+                        .update_available
+                        .as_ref()
+                        .map(|u| u.version != update.version)
+                        .unwrap_or(true);
+                    self.update_available = Some(update);
+                    if required {
+                        self.update_confirm = true;
+                    } else if is_new {
+                        self.push_toast(cx, ToastKind::Info, msg);
                     }
                 }
-            }
+                None => {
+                    self.update_available = None;
+                    self.settings_ui.update_status =
+                        Some(Note::key("status_up_to_date", true, now));
+                    if self.update_check_manual {
+                        self.push_toast(cx, ToastKind::Success, t(lang, "status_up_to_date"));
+                    }
+                }
+            },
             Err(e) => {
                 crate::log::warn("update", format!("update check failed: {e}"));
                 self.settings_ui.update_status =

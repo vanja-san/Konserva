@@ -963,20 +963,9 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "settings_updates" => ("Updates", "Обновления"),
         "settings_check_updates" => ("Check for Updates", "Проверять обновления"),
         "settings_check_updates_desc" => (
-            "Automatically check for new versions of Konserva",
-            "Автоматически проверять новые версии Konserva",
+            "Automatically check for new versions of Konserva on launch",
+            "Автоматически проверять новые версии Konserva при запуске",
         ),
-        "settings_check_mode" => ("Check Mode", "Режим проверки"),
-        "settings_check_off" => ("Off", "Выкл."),
-        "settings_on_launch" => ("On Launch", "При запуске"),
-        "settings_scheduled" => ("Scheduled", "По расписанию"),
-        "settings_check_interval" => ("Check Interval", "Интервал проверки"),
-        "settings_check_interval_desc" => (
-            "Time between automatic checks",
-            "Время между автоматическими проверками",
-        ),
-        "settings_hours" => ("Every {} h", "Каждые {} ч"),
-        "settings_days" => ("Every {} d", "Каждые {} дн."),
         "settings_check_now" => ("Check Now", "Проверить сейчас"),
         "settings_update_available" => ("Update available: v{}", "Доступно обновление: v{}"),
         "settings_update_check_error" => (
