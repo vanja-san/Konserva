@@ -89,7 +89,7 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "loader_version" => ("Loader Version", "Версия загрузчика"),
         "show_prereleases" => ("Show pre-releases", "Показывать пре-релизы"),
         "folder" => ("Folder", "Папка"),
-        "browse" => ("Browse", "Обзор"),
+        "browse" => ("Change", "Изменить"),
         "installing" => ("Installing...", "Установка..."),
         "loading_versions" => ("Loading versions...", "Загрузка версий..."),
         "import_server" => ("Import Server", "Импорт сервера"),
@@ -986,8 +986,8 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
 
         "settings_about" => ("About", "О приложении"),
         "settings_about_desc" => (
-            "Minecraft server manager, written in pure Rust",
-            "Менеджер серверов Minecraft, написанный на чистом Rust",
+            "Convenient Minecraft server management: create and run servers, manage mods, and configure settings in one place",
+            "Удобное управление серверами Minecraft: создание, запуск, моды и настройки в одном месте",
         ),
         "settings_supported_loaders" => ("Supported loaders", "Поддерживаемые загрузчики"),
 
@@ -1085,6 +1085,7 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Задержка перезапуска должна быть числом от 0 до 3600",
         ),
         "message_settings_saved" => ("Settings saved", "Настройки сохранены"),
+        "message_changes_saved" => ("Changes saved", "Изменения сохранены"),
 
         "err_name_too_long" => (
             "Server name must be at most 50 characters",

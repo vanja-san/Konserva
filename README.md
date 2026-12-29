@@ -2,9 +2,9 @@
 
 # Konserva
 
-**A portable Minecraft server manager for Windows.**
+**A convenient Minecraft server manager.**
 
-Create, run, and manage local Minecraft servers without editing config files by hand.
+Create and run servers, manage mods, and configure settings in one place.
 
 [![CI](https://github.com/vanja-san/Konserva/actions/workflows/ci.yml/badge.svg)](https://github.com/vanja-san/Konserva/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/vanja-san/Konserva)](https://github.com/vanja-san/Konserva/releases/latest)
