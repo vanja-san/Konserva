@@ -712,7 +712,7 @@ impl App {
                         });
                     },
                 ),
-                true,
+                false,
             )
             .into_any_element(),
         ];
@@ -853,6 +853,7 @@ impl App {
                     .gap(px(tokens::SPACE_3))
                     .child(
                         div()
+                            .flex_none()
                             .size(px(40.0))
                             .flex()
                             .items_center()
@@ -866,6 +867,8 @@ impl App {
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w(px(0.0))
                             .flex()
                             .flex_col()
                             .gap(px(tokens::TITLE_DESC_GAP))
