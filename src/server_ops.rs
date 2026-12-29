@@ -253,7 +253,7 @@ pub fn rename_server(
 }
 
 pub fn open_folder(path: &str) -> std::io::Result<()> {
-    std::process::Command::new("explorer.exe")
+    std::process::Command::new(crate::process::system_tool("explorer.exe"))
         .arg(path)
         .spawn()
         .map(|_| ())

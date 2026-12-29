@@ -80,11 +80,33 @@ mod opt_utc {
     }
 }
 
+fn is_safe_server_id(server_id: &str) -> bool {
+    !server_id.is_empty()
+        && server_id.len() <= 128
+        && server_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 pub fn cache_path(server_id: &str) -> PathBuf {
+    let safe_id: String = if is_safe_server_id(server_id) {
+        server_id.to_string()
+    } else {
+        server_id
+            .bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') {
+                    b as char
+                } else {
+                    '_'
+                }
+            })
+            .collect()
+    };
     Paths::get()
         .servers_dir()
         .join("mods_cache")
-        .join(format!("{server_id}.json"))
+        .join(format!("{safe_id}.json"))
 }
 
 pub fn load_cache(server_id: &str) -> Option<ModsCacheData> {

@@ -981,19 +981,92 @@ fn find_args_file(base: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Parses a Java argument file the way the `java` launcher does.
+fn parse_args_text(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    let mut out = Vec::new();
+    while i < chars.len() {
+        loop {
+            match chars.get(i) {
+                Some(' ' | '\t' | '\n' | '\r' | '\x0c') => i += 1,
+                Some('#') => {
+                    while i < chars.len() && chars[i] != '\n' && chars[i] != '\r' {
+                        i += 1;
+                    }
+                }
+                _ => break,
+            }
+        }
+        if i >= chars.len() {
+            break;
+        }
+        let mut token = String::new();
+        let mut quote: Option<char> = None;
+        while i < chars.len() {
+            let c = chars[i];
+            i += 1;
+            match c {
+                '\n' | '\r' => break,
+                ' ' | '\t' | '\x0c' if quote.is_none() => break,
+                '\'' | '"' => {
+                    if quote == Some(c) {
+                        quote = None;
+                    } else if quote.is_none() {
+                        quote = Some(c);
+                    } else {
+                        token.push(c);
+                    }
+                }
+                '\\' if quote.is_some() => {
+                    let Some(&next) = chars.get(i) else {
+                        break;
+                    };
+                    i += 1;
+                    match next {
+                        '\n' | '\r' => {
+                            while matches!(chars.get(i), Some(' ' | '\n' | '\r' | '\t' | '\x0c')) {
+                                i += 1;
+                            }
+                        }
+                        'n' => token.push('\n'),
+                        'r' => token.push('\r'),
+                        't' => token.push('\t'),
+                        'f' => token.push('\x0c'),
+                        other => token.push(other),
+                    }
+                }
+                _ => token.push(c),
+            }
+        }
+        out.push(token);
+    }
+    out
+}
+
 fn append_args_file(args: &mut Vec<String>, path: &Path) {
     let Ok(text) = std::fs::read_to_string(path) else {
         log::warn("server", format!("args file not found: {}", path.display()));
         return;
     };
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
+    args.extend(parse_args_text(&text));
+}
+
+/// Resolves a Windows system utility to its absolute System32 path.
+pub(crate) fn system_tool(name: &str) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(root) = std::env::var_os("SystemRoot").or_else(|| std::env::var_os("WINDIR")) {
+            let candidate = PathBuf::from(root).join("System32").join(name);
+            if candidate.is_file() {
+                return candidate;
+            }
         }
-        for part in line.split_whitespace() {
-            args.push(part.to_string());
-        }
+        PathBuf::from("C:\\Windows\\System32").join(name)
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from(name)
     }
 }
 
@@ -1204,11 +1277,11 @@ pub fn sanitize_line(input: &str) -> String {
     out
 }
 
-fn kill_tree(pid: Option<u32>) {
+pub(crate) fn kill_tree(pid: Option<u32>) {
     let Some(pid) = pid else {
         return;
     };
-    let mut cmd = Command::new("taskkill");
+    let mut cmd = Command::new(system_tool("taskkill.exe"));
     cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1384,5 +1457,23 @@ mod tests {
         append_args_file(&mut args, &file);
         assert_eq!(args, vec!["-p", "lib/a.jar", "com.example.Main"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn args_file_parser_preserves_quoted_paths_and_comments() {
+        let text = r#"# comment
+"C:\\Program Files\\mods\\a.jar"
+-Dname='two words' C:\plain\path.jar
+"-Dquote=\"x\""
+"#;
+        assert_eq!(
+            parse_args_text(text),
+            vec![
+                "C:\\Program Files\\mods\\a.jar",
+                "-Dname=two words",
+                "C:\\plain\\path.jar",
+                "-Dquote=\"x\"",
+            ]
+        );
     }
 }

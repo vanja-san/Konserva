@@ -104,7 +104,7 @@ pub async fn install_server(
             install_paper(client, server, &dir, reporter, &cancel).await?
         }
         crate::model::ModLoaderType::Fabric => {
-            install_fabric(client, server, &dir, reporter, &cancel).await?
+            install_fabric(client, config, server, &dir, reporter, &cancel).await?
         }
         crate::model::ModLoaderType::Quilt => {
             install_quilt(client, config, server, &dir, reporter, &cancel).await?
@@ -310,6 +310,7 @@ async fn install_paper(
 
 async fn install_fabric(
     client: &reqwest::Client,
+    config: &AppConfig,
     server: &Server,
     dir: &Path,
     reporter: &Reporter,
@@ -339,20 +340,43 @@ async fn install_fabric(
     if !validate_loader_version(&installer) {
         return Err("err_invalid_version".to_string());
     }
-    let urls = vec![
-        api::fabric_server_jar_url(&server.mc_version, &loader, &installer),
-        api::fabric_server_jar_url_bmcl(&server.mc_version, &loader, &installer),
-    ];
-    download_first(
+    let installer_file = installer_temp_file("fabric-installer");
+    let installer_path = installer_file.path();
+    let installer_url = api::fabric_installer_url(&installer);
+    download_range(
         client,
-        &urls,
-        &dir.join("fabric-server-launch.jar"),
-        (15.0, 95.0),
-        "fabric-server-launch.jar",
+        &installer_url,
+        installer_path,
+        (10.0, 30.0),
+        "fabric-installer.jar",
         reporter,
         cancel,
     )
     .await?;
+    verify_installer_checksum(client, &installer_url, installer_path).await?;
+
+    let required = java::required_java_major(&server.mc_version);
+    let java = java::executable_for_major(config, required);
+    let args = vec![
+        "-jar".to_string(),
+        installer_path.to_string_lossy().to_string(),
+        "server".to_string(),
+        "-dir".to_string(),
+        dir.to_string_lossy().to_string(),
+        "-mcversion".to_string(),
+        server.mc_version.clone(),
+        "-loader".to_string(),
+        loader,
+        "-downloadMinecraft".to_string(),
+    ];
+    let result = run_java_process(&java, &args, dir, reporter, cancel).await?;
+    drop(installer_file);
+
+    let installed = dir.join("fabric-server-launch.jar").is_file();
+    if (result.code != Some(0) && !result.success_marker) || !installed {
+        return Err("err_installer_failed".to_string());
+    }
+    wait_for_files_stable(dir, 60).await;
     Ok(())
 }
 
@@ -843,21 +867,13 @@ fn find_file(dir: &Path, pred: impl Fn(&str) -> bool) -> Option<PathBuf> {
 /// Kills the installer JVM and its children (Forge/NeoForge spawn processors)
 /// so they release server files before the install is reported as failed.
 async fn terminate_child(child: &mut tokio::process::Child) {
-    if let Some(pid) = child.id() {
-        #[cfg(windows)]
-        {
-            let mut cmd = tokio::process::Command::new("taskkill");
-            cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW);
-            let _ = cmd.status().await;
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = child.kill().await;
-        }
+    #[cfg(windows)]
+    {
+        crate::process::kill_tree(child.id());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = child.kill().await;
     }
     let _ = child.wait().await;
 }

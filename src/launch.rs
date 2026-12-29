@@ -40,6 +40,8 @@ pub fn validate_classpath(classpath: &str) -> bool {
     })
 }
 
+const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+
 /// Reads `Main-Class` from the jar manifest.
 pub fn jar_has_main_class(path: &Path) -> bool {
     let Ok(file) = File::open(path) else {
@@ -48,11 +50,16 @@ pub fn jar_has_main_class(path: &Path) -> bool {
     let Ok(mut archive) = zip::ZipArchive::new(file) else {
         return false;
     };
-    let Ok(mut manifest) = archive.by_name("META-INF/MANIFEST.MF") else {
+    let Ok(manifest) = archive.by_name("META-INF/MANIFEST.MF") else {
         return false;
     };
     let mut text = String::new();
-    if manifest.read_to_string(&mut text).is_err() {
+    if manifest
+        .take(MAX_MANIFEST_BYTES + 1)
+        .read_to_string(&mut text)
+        .is_err()
+        || text.len() as u64 > MAX_MANIFEST_BYTES
+    {
         return false;
     }
     text.lines().any(|line| {

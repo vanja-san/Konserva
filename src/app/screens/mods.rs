@@ -470,6 +470,8 @@ impl App {
         } else {
             PathBuf::new()
         };
+        let mods_dir =
+            PathBuf::from(&server.path).join(Self::mods_folder_name(server.loader_type()));
         let tx = self.bg_tx.clone();
         let client = self.http.clone();
         let server_id = server.id.clone();
@@ -484,7 +486,8 @@ impl App {
                     total,
                     name: update.download_file_name.clone(),
                 });
-                let result = service::apply_update(&client, &update, &backup_dir, &cancel).await;
+                let result =
+                    service::apply_update(&client, &update, &mods_dir, &backup_dir, &cancel).await;
                 match &result {
                     Ok(_) => success_count += 1,
                     Err(e) => crate::log::warn(

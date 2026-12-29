@@ -1,9 +1,8 @@
-//! Application self-update: checks `version.json`, verifies SHA-256, downloads
-//! the new build into the application folder and starts a temporary copy of
-//! this executable in helper mode. The helper replaces the exe and restarts
-//! the app after it exits.
+//! Application self-update: checks the latest GitHub release, verifies the
+//! asset's SHA-256 digest, downloads the new build into the application folder
+//! and starts a temporary copy of this executable in helper mode. The helper
+//! replaces the exe and restarts the app after it exits.
 
-use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -14,9 +13,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::api::{self, UPDATE_VERSION_URL};
+use crate::api::{self, UPDATE_RELEASE_URL};
 use crate::log;
-use crate::model::{APP_VERSION, UpdateAsset};
+use crate::model::APP_VERSION;
 use crate::mods::service::to_hex;
 use crate::paths::Paths;
 use crate::store;
@@ -43,16 +42,26 @@ pub struct AvailableUpdate {
 
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
-struct Manifest {
-    #[serde(rename = "latestVersion")]
-    latest_version: String,
-    #[serde(rename = "minRequiredVersion")]
-    min_required_version: String,
-    downloads: HashMap<String, UpdateAsset>,
-    #[serde(rename = "changelogUrl")]
-    changelog_url: String,
-    #[serde(rename = "releaseNotes")]
-    release_notes: String,
+struct Release {
+    #[serde(rename = "tag_name")]
+    tag_name: String,
+    body: Option<String>,
+    #[serde(rename = "html_url")]
+    html_url: String,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    draft: bool,
+    assets: Vec<ReleaseAsset>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+struct ReleaseAsset {
+    name: String,
+    #[serde(rename = "browser_download_url")]
+    browser_download_url: String,
+    digest: Option<String>,
 }
 
 fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
@@ -91,24 +100,27 @@ pub fn sha256_file(path: &Path) -> io::Result<String> {
     Ok(to_hex(&hasher.finalize()))
 }
 
-/// Fetches the manifest; returns `Ok(None)` when the app is up to date.
-pub async fn check(client: &reqwest::Client) -> Result<Option<AvailableUpdate>, String> {
-    let text = tokio::time::timeout(
-        Duration::from_secs(20),
-        api::get_text(client, UPDATE_VERSION_URL),
-    )
-    .await
-    .map_err(|_| "update check timed out".to_string())?
-    .map_err(|e| format!("update check failed: {e}"))?;
-    let manifest: Manifest =
-        serde_json::from_str(&text).map_err(|e| format!("invalid version manifest: {e}"))?;
-    let latest = manifest
-        .latest_version
+const RELEASE_ASSET_NAME: &str = "konserva.exe";
+
+fn parse_sha256_digest(text: &str) -> Option<String> {
+    let (algo, value) = text.trim().split_once(':')?;
+    if !algo.eq_ignore_ascii_case("sha256") || !is_valid_sha256(value) {
+        return None;
+    }
+    Some(value.trim().to_ascii_lowercase())
+}
+
+fn evaluate_release(release: &Release) -> Result<Option<AvailableUpdate>, String> {
+    if release.draft || release.prerelease {
+        return Err("latest release is a draft or pre-release".to_string());
+    }
+    let latest = release
+        .tag_name
         .trim()
         .trim_start_matches(['v', 'V'])
         .to_string();
-    if latest.is_empty() {
-        return Err("version manifest has no latestVersion".to_string());
+    if latest.is_empty() || parse_version(&latest).is_none() {
+        return Err("release tag is not a valid version".to_string());
     }
     if !is_newer_version(APP_VERSION, &latest) {
         log::info(
@@ -117,35 +129,52 @@ pub async fn check(client: &reqwest::Client) -> Result<Option<AvailableUpdate>, 
         );
         return Ok(None);
     }
-    let required = is_newer_version(APP_VERSION, manifest.min_required_version.trim());
-    let Some(asset) = manifest
-        .downloads
-        .values()
-        .find(|a| !a.url.is_empty() && is_valid_sha256(&a.sha256))
+    let Some(asset) = release
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case(RELEASE_ASSET_NAME))
     else {
-        return Err("version manifest has no download with a valid sha256".to_string());
+        return Err(format!("release has no '{RELEASE_ASSET_NAME}' asset"));
     };
-    if !api::is_allowed_remote_url(&asset.url) {
-        return Err("update manifest points to a disallowed download URL".to_string());
+    if asset.browser_download_url.is_empty() {
+        return Err("release asset has no download URL".to_string());
     }
+    if !api::is_allowed_remote_url(&asset.browser_download_url) {
+        return Err("release asset points to a disallowed download URL".to_string());
+    }
+    let Some(sha256) = parse_sha256_digest(asset.digest.as_deref().unwrap_or("")) else {
+        return Err("release asset has no valid sha256 digest".to_string());
+    };
     log::info(
         "update",
-        format!("update available: {latest} ({})", asset.url),
+        format!(
+            "update available: {latest} ({})",
+            asset.browser_download_url
+        ),
     );
     Ok(Some(AvailableUpdate {
         version: latest,
-        asset_name: asset
-            .url
-            .rsplit('/')
-            .next()
-            .unwrap_or("update.zip")
-            .to_string(),
-        url: asset.url.clone(),
-        sha256: asset.sha256.clone(),
-        changelog_url: manifest.changelog_url,
-        release_notes: manifest.release_notes,
-        required,
+        asset_name: asset.name.clone(),
+        url: asset.browser_download_url.clone(),
+        sha256,
+        changelog_url: release.html_url.clone(),
+        release_notes: release.body.as_deref().unwrap_or("").trim().to_string(),
+        required: false,
     }))
+}
+
+/// Checks the latest published GitHub release; returns `Ok(None)` when up to date.
+pub async fn check(client: &reqwest::Client) -> Result<Option<AvailableUpdate>, String> {
+    let text = tokio::time::timeout(
+        Duration::from_secs(20),
+        api::get_text(client, UPDATE_RELEASE_URL),
+    )
+    .await
+    .map_err(|_| "update check timed out".to_string())?
+    .map_err(|e| format!("update check failed: {e}"))?;
+    let release: Release =
+        serde_json::from_str(&text).map_err(|e| format!("invalid release response: {e}"))?;
+    evaluate_release(&release)
 }
 
 fn cleanup_helpers_in(dir: &Path) {
@@ -227,7 +256,7 @@ pub async fn apply<F: FnMut(f32, String)>(
 ) -> Result<(), String> {
     if !is_valid_sha256(&update.sha256) {
         return Err(
-            "version.json has no valid sha256 for this build; refusing to install an unverified update"
+            "release asset has no valid sha256; refusing to install an unverified update"
                 .to_string(),
         );
     }
@@ -433,26 +462,112 @@ mod tests {
     }
 
     #[test]
-    fn manifest_parsing() {
+    fn release_selects_only_the_exe_asset() {
+        let release = Release {
+            tag_name: "v99.0.0".to_string(),
+            html_url: "https://example.invalid/release".to_string(),
+            body: Some("Notes".to_string()),
+            assets: vec![
+                ReleaseAsset {
+                    name: "other.zip".to_string(),
+                    browser_download_url: "https://example.invalid/other.zip".to_string(),
+                    digest: Some(format!("sha256:{}", "a".repeat(64))),
+                },
+                ReleaseAsset {
+                    name: "konserva.exe".to_string(),
+                    browser_download_url: "https://example.invalid/konserva.exe".to_string(),
+                    digest: Some(format!("sha256:{}", "B".repeat(64))),
+                },
+            ],
+            ..Default::default()
+        };
+        let update = evaluate_release(&release).unwrap().unwrap();
+        assert_eq!(update.version, "99.0.0");
+        assert_eq!(update.url, "https://example.invalid/konserva.exe");
+        assert_eq!(update.asset_name, "konserva.exe");
+        assert_eq!(update.sha256, "b".repeat(64));
+        assert!(!update.required);
+        assert_eq!(update.changelog_url, "https://example.invalid/release");
+        assert_eq!(update.release_notes, "Notes");
+    }
+
+    #[test]
+    fn release_rejects_missing_asset_bad_digest_and_prerelease() {
+        let mut release = Release {
+            tag_name: "v99.0.0".to_string(),
+            ..Default::default()
+        };
+        assert!(evaluate_release(&release).is_err());
+
+        let valid = ReleaseAsset {
+            name: "konserva.exe".to_string(),
+            browser_download_url: "https://example.invalid/konserva.exe".to_string(),
+            digest: Some(format!("sha256:{}", "a".repeat(64))),
+        };
+        let mut bad_digest = valid.clone();
+        bad_digest.digest = Some("sha256:abc".to_string());
+        release.assets = vec![bad_digest];
+        assert!(evaluate_release(&release).is_err());
+
+        // A digest-less asset must fail closed rather than install unverified bytes.
+        let mut no_digest = valid.clone();
+        no_digest.digest = None;
+        release.assets = vec![no_digest];
+        assert!(evaluate_release(&release).is_err());
+
+        let bad_url = ReleaseAsset {
+            browser_download_url: "http://example.invalid/konserva.exe".to_string(),
+            ..valid.clone()
+        };
+        release.assets = vec![bad_url];
+        assert!(evaluate_release(&release).is_err());
+
+        release.assets = vec![valid];
+        release.prerelease = true;
+        assert!(evaluate_release(&release).is_err());
+        release.prerelease = false;
+        release.tag_name = "not-a-version".to_string();
+        assert!(evaluate_release(&release).is_err());
+    }
+
+    #[test]
+    fn release_parsing_and_up_to_date() {
         let json = r#"{
-            "latestVersion": "1.21.0",
-            "minRequiredVersion": "1.5.0",
-            "downloads": {
-                "exe": {"url": "https://example.invalid/konserva-v1.21.0.exe", "sha256": "abc"}
-            },
-            "changelogUrl": "https://example.invalid/log"
+            "tag_name": "v1.0.0",
+            "html_url": "https://example.invalid/release",
+            "body": "  notes  ",
+            "assets": [
+                {
+                    "name": "konserva.exe",
+                    "browser_download_url": "https://example.invalid/konserva.exe",
+                    "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                }
+            ]
         }"#;
-        let manifest: Manifest = serde_json::from_str(json).unwrap();
-        assert_eq!(manifest.latest_version, "1.21.0");
-        assert_eq!(manifest.min_required_version, "1.5.0");
+        let release: Release = serde_json::from_str(json).unwrap();
+        assert_eq!(release.tag_name, "v1.0.0");
+        assert_eq!(release.body.as_deref(), Some("  notes  "));
+        assert!(evaluate_release(&release).unwrap().is_none());
+
+        let nulls = r#"{"tag_name":"v1.0.0","body":null,"assets":[{"name":"konserva.exe","browser_download_url":"https://example.invalid/konserva.exe","digest":null}]}"#;
+        let release: Release = serde_json::from_str(nulls).unwrap();
+        assert_eq!(release.body, None);
+        assert!(evaluate_release(&release).unwrap().is_none());
+    }
+
+    #[test]
+    fn digest_parsing_requires_sha256_prefix() {
+        let hash = "a".repeat(64);
         assert_eq!(
-            manifest.downloads["exe"].url,
-            "https://example.invalid/konserva-v1.21.0.exe"
+            parse_sha256_digest(&format!("sha256:{hash}")),
+            Some(hash.clone())
         );
-        assert_eq!(manifest.changelog_url, "https://example.invalid/log");
-        assert!(is_newer_version(
-            APP_VERSION,
-            &manifest.min_required_version
-        ));
+        assert_eq!(
+            parse_sha256_digest(&format!("SHA256:{}", hash.to_uppercase())),
+            Some(hash.clone())
+        );
+        assert_eq!(parse_sha256_digest(&format!("md5:{hash}")), None);
+        assert_eq!(parse_sha256_digest(&hash), None);
+        assert_eq!(parse_sha256_digest(""), None);
     }
 }

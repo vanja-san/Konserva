@@ -401,16 +401,6 @@ pub struct VersionEntry {
     pub release_time: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct UpdateAsset {
-    #[serde(default)]
-    pub url: String,
-    #[serde(default, rename = "sizeBytes")]
-    pub size_bytes: u64,
-    #[serde(default)]
-    pub sha256: String,
-}
-
 // ---------- Validation ----------
 
 pub const MAX_NAME_LEN: usize = 50;

@@ -21,7 +21,6 @@ pub const MC_MANIFEST_URL: &str = "https://launchermeta.mojang.com/mc/game/versi
 pub const MC_MANIFEST_BMCL_URL: &str =
     "https://bmclapi2.bangbang93.com/mc/game/version_manifest.json";
 pub const FABRIC_META: &str = "https://meta.fabricmc.net/v2";
-pub const FABRIC_META_BMCL: &str = "https://bmclapi2.bangbang93.com/fabric-meta/v2";
 pub const QUILT_META: &str = "https://meta.quiltmc.org/v3";
 pub const FORGE_MAVEN: &str = "https://maven.minecraftforge.net";
 pub const FORGE_MAVEN_FALLBACK: &str = "https://files.minecraftforge.net/maven";
@@ -31,9 +30,9 @@ pub const NEOFORGE_MAVEN: &str = "https://maven.neoforged.net/releases";
 pub const BMCL_API: &str = "https://bmclapi2.bangbang93.com";
 pub const PAPER_API: &str = "https://fill.papermc.io/v3";
 pub const MODRINTH_API: &str = "https://api.modrinth.com/v2";
-/// Placeholder manifest; replace once the Rust release repository is published.
-pub const UPDATE_VERSION_URL: &str =
-    "https://raw.githubusercontent.com/vanja-san/Konserva/main/.github/version.json";
+/// Latest published GitHub release; pre-releases and drafts are excluded.
+pub const UPDATE_RELEASE_URL: &str =
+    "https://api.github.com/repos/vanja-san/Konserva/releases/latest";
 
 /// Rejects plain HTTP and loopback/private/link-local hosts (SSRF guard).
 pub fn is_allowed_remote_url(raw: &str) -> bool {
@@ -390,12 +389,10 @@ pub async fn fetch_fabric_installer(client: &reqwest::Client) -> Result<String, 
         .ok_or_else(|| "err_server_response|no fabric installer version".to_string())
 }
 
-pub fn fabric_server_jar_url(mc: &str, loader: &str, installer: &str) -> String {
-    format!("{FABRIC_META}/versions/loader/{mc}/{loader}/{installer}/server/jar")
-}
-
-pub fn fabric_server_jar_url_bmcl(mc: &str, loader: &str, installer: &str) -> String {
-    format!("{FABRIC_META_BMCL}/versions/loader/{mc}/{loader}/{installer}/server/jar")
+pub fn fabric_installer_url(version: &str) -> String {
+    format!(
+        "https://maven.fabricmc.net/net/fabricmc/fabric-installer/{version}/fabric-installer-{version}.jar"
+    )
 }
 
 pub async fn fetch_quilt_loaders(
@@ -985,14 +982,10 @@ mod tests {
     }
 
     #[test]
-    fn fabric_urls() {
-        assert!(
-            fabric_server_jar_url("1.21.1", "0.16.0", "1.0.1")
-                .ends_with("/v2/versions/loader/1.21.1/0.16.0/1.0.1/server/jar")
-        );
-        assert!(
-            fabric_server_jar_url_bmcl("1.21.1", "0.16.0", "1.0.1")
-                .starts_with("https://bmclapi2.bangbang93.com/fabric-meta/")
+    fn fabric_installer_url_points_to_maven() {
+        assert_eq!(
+            fabric_installer_url("1.0.1"),
+            "https://maven.fabricmc.net/net/fabricmc/fabric-installer/1.0.1/fabric-installer-1.0.1.jar"
         );
     }
 }

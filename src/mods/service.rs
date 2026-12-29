@@ -426,16 +426,34 @@ pub async fn resolve_metadata(
     result
 }
 
+const MAX_FILE_NAME_LEN: usize = 255;
+
+fn is_reserved_windows_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'))
+}
+
 /// Returns a bare file name from API data, or `None` when it contains path parts.
 pub fn safe_file_name(name: &str) -> Option<String> {
-    if name.is_empty() || name == "." || name == ".." {
+    if name.is_empty() || name == "." || name == ".." || name.len() > MAX_FILE_NAME_LEN {
         return None;
     }
-    if name.contains(['/', '\\', ':']) {
+    if name.ends_with([' ', '.'])
+        || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        || name.chars().any(|c| c.is_control())
+    {
         return None;
     }
     let base = Path::new(name).file_name()?.to_str()?;
-    if base != name {
+    if base != name || is_reserved_windows_name(name) {
         return None;
     }
     Some(name.to_string())
@@ -452,6 +470,7 @@ fn unique_suffix() -> String {
 pub async fn apply_update(
     client: &reqwest::Client,
     update: &ModUpdateInfo,
+    mods_directory: &Path,
     backup_directory: &Path,
     cancel: &Arc<AtomicBool>,
 ) -> Result<AppliedUpdate, ApplyError> {
@@ -459,11 +478,28 @@ pub async fn apply_update(
     if old_path.is_empty() {
         return Err(ApplyError::key("err_mod_file_path_missing"));
     }
-    let old = PathBuf::from(old_path);
-    let Some(directory) = old.parent().filter(|p| !p.as_os_str().is_empty()) else {
-        return Err(ApplyError::key("err_mod_file_path_missing"));
+    let directory = std::fs::canonicalize(mods_directory)
+        .map_err(|_| ApplyError::key("err_mod_path_out_of_mods"))?;
+    if !directory.is_dir() {
+        return Err(ApplyError::key("err_mod_path_out_of_mods"));
+    }
+    let raw_old = PathBuf::from(old_path);
+    let Some(old_name) = raw_old
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(safe_file_name)
+    else {
+        return Err(ApplyError::key("err_mod_path_out_of_mods"));
     };
-    let is_disabled = old_path.to_ascii_lowercase().ends_with(".disabled");
+    if raw_old.is_file() {
+        let canonical_old = std::fs::canonicalize(&raw_old)
+            .map_err(|_| ApplyError::key("err_mod_path_out_of_mods"))?;
+        if canonical_old.parent() != Some(directory.as_path()) {
+            return Err(ApplyError::key("err_mod_path_out_of_mods"));
+        }
+    }
+    let old = directory.join(&old_name);
+    let is_disabled = old_name.to_ascii_lowercase().ends_with(".disabled");
 
     let Some(name) = safe_file_name(update.download_file_name.trim()) else {
         log::error(
@@ -491,8 +527,8 @@ pub async fn apply_update(
     // Belt and braces: the names are bare file names, but confirm both paths stay put.
     if safe_file_name(&new_file_name).is_none()
         || safe_file_name(&temp_name).is_none()
-        || target.parent() != Some(directory)
-        || temp.parent() != Some(directory)
+        || target.parent() != Some(directory.as_path())
+        || temp.parent() != Some(directory.as_path())
     {
         log::error(
             "mods",
@@ -537,17 +573,21 @@ pub async fn apply_update(
         // rename never leaves the folder without a mod file.
         if let Err(first_err) = std::fs::rename(&temp, &target) {
             if target.exists() {
-                std::fs::remove_file(&target)
+                let displaced = directory.join(format!(".{new_file_name}.{}.old", unique_suffix()));
+                std::fs::rename(&target, &displaced)
                     .map_err(|e| ApplyError::message(format!("failed to replace mod: {e}")))?;
-                std::fs::rename(&temp, &target)
-                    .map_err(|e| ApplyError::message(format!("failed to move new mod: {e}")))?;
+                if let Err(e) = std::fs::rename(&temp, &target) {
+                    let _ = std::fs::rename(&displaced, &target);
+                    return Err(ApplyError::message(format!("failed to move new mod: {e}")));
+                }
+                let _ = std::fs::remove_file(&displaced);
             } else {
                 return Err(ApplyError::message(format!(
                     "failed to move new mod: {first_err}"
                 )));
             }
         }
-        if !old_path.eq_ignore_ascii_case(&target.to_string_lossy()) && old.is_file() {
+        if !old_name.eq_ignore_ascii_case(&new_file_name) && old.is_file() {
             let _ = std::fs::remove_file(&old);
         }
         log::info(
@@ -609,6 +649,15 @@ mod tests {
         assert!(safe_file_name("a/b.jar").is_none());
         assert!(safe_file_name("C:\\evil.jar").is_none());
         assert!(safe_file_name("..\\..\\Startup\\evil.jar").is_none());
+        assert!(safe_file_name("CON").is_none());
+        assert!(safe_file_name("con.jar").is_none());
+        assert!(safe_file_name("NUL.txt").is_none());
+        assert!(safe_file_name("com1.jar").is_none());
+        assert!(safe_file_name("trailing.jar ").is_none());
+        assert!(safe_file_name("trailing.jar.").is_none());
+        assert!(safe_file_name("bad\u{0001}name.jar").is_none());
+        assert!(safe_file_name(&"a".repeat(256)).is_none());
+        assert!(safe_file_name(&"a".repeat(255)).is_some());
     }
 
     #[test]
