@@ -3,10 +3,10 @@
   "minRequiredVersion": "0.0.1",
   "downloads": {
     "exe": {
-      "url": "https://github.com/vanja-san/Konserva/releases/download/v1.1.1/konserva-v1.1.1.exe",
+      "url": "https://github.com/vanja-san/Konserva/releases/download/v1.1.1/konserva.exe",
       "sizeBytes": 15316992,
-      "assetName": "konserva-v1.1.1.exe",
-      "sha256": "ea68030bbb5d58cd5c3d6fa8391b1c2ec5a139aee974baa51c73a6e82d012262"
+      "assetName": "konserva.exe",
+      "sha256": "decd1b55ea6d828ec716f1270369a60ba3f38424bcebf55629172078230bb4cb"
     }
   },
   "releaseNotes": "",
