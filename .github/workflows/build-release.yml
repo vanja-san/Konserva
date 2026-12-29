@@ -69,7 +69,7 @@ jobs:
 
         $isTest = $env:INPUT_RELEASE_TYPE -eq "test"
         $tag = if ($isTest) { "v$version-test" } else { "v$version" }
-        $assetName = if ($isTest) { "konserva-v$version-test.exe" } else { "konserva-v$version.exe" }
+        $assetName = "konserva.exe"
         $releaseName = if ($isTest) { "Konserva v$version (test)" } else { "Konserva v$version" }
         $releaseLabel = if ($isTest) { "v$version (test)" } else { "v$version" }
 

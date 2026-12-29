@@ -48,7 +48,7 @@ Create and run servers, manage mods, and configure settings in one place.
 
 ## Download
 
-Get `konserva-v<version>.exe` from [Releases](https://github.com/vanja-san/Konserva/releases/latest) and run it. No installer is required.
+Get `konserva.exe` from [Releases](https://github.com/vanja-san/Konserva/releases/latest) and run it. No installer is required.
 
 ## Data location
 
