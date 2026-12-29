@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Anchor, App, Entity, IntoElement, ScrollEvent, ScrollHandle, Window, div, prelude::*, px,
+    relative,
 };
 use gpui_base::{
     Button as BaseButton, Disableable as _, Popover, PopoverState, Scrollbar, ScrollbarMode,
@@ -121,6 +122,7 @@ pub fn dropdown(
         .overflow_hidden()
         .whitespace_nowrap()
         .text_ellipsis()
+        .line_height(relative(1.4))
         .child(current);
     let trigger = BaseButton::new(eid(format!("{id}:trigger")))
         .h(px(tokens::CONTROL_HEIGHT))
