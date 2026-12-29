@@ -8,7 +8,7 @@ on:
         description: 'Version to release, e.g. 1.2.0 (must match version in Cargo.toml)'
         required: true
       release_type:
-        description: 'Release type (test builds are pre-releases tagged vX.Y.Z-test)'
+        description: 'Release type (test builds are pre-releases tagged vX.Y.Z-test, not offered as auto-updates)'
         required: true
         type: choice
         default: release
@@ -27,31 +27,40 @@ on:
         default: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: windows-latest
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      asset: ${{ steps.meta.outputs.asset }}
+      release_name: ${{ steps.meta.outputs.release_name }}
+      label: ${{ steps.meta.outputs.label }}
+      is_test: ${{ steps.meta.outputs.is_test }}
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v6
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       with:
         fetch-depth: 0
         fetch-tags: true
+        persist-credentials: false
 
     - name: Setup Rust
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
     - name: Cache Rust build
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       with:
         key: release
         cache-on-failure: true
 
     - name: Validate version
+      id: meta
       shell: pwsh
       env:
         INPUT_VERSION: ${{ inputs.version }}
@@ -80,6 +89,12 @@ jobs:
         "RELEASE_ASSET=$assetName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "RELEASE_NAME=$releaseName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "RELEASE_LABEL=$releaseLabel" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        "asset=$assetName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        "release_name=$releaseName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        "label=$releaseLabel" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        "is_test=$($isTest.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         Write-Host "Preparing release $tag"
 
     - name: Generate Changelog
@@ -95,7 +110,7 @@ jobs:
         $sb = [System.Text.StringBuilder]::new()
 
         if ($env:IS_TEST -eq "true") {
-          [void]$sb.AppendLine("> **Test build** - for update testing only. Delete this pre-release, its tag and the manifest commit after testing.")
+          [void]$sb.AppendLine("> **Test build** - public pre-release, not offered as an auto-update. Delete this pre-release and its tag after testing.")
           [void]$sb.AppendLine()
         }
 
@@ -209,15 +224,47 @@ jobs:
         Write-Host "Staged $assetName ($((Get-Item $assetName).Length) bytes)"
 
     - name: Upload release artifact
-      uses: actions/upload-artifact@v6
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
       with:
         name: ${{ env.RELEASE_ASSET }}
         path: ${{ env.RELEASE_ASSET }}
         retention-days: 30
 
+    - name: Upload changelog
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: changelog
+        path: CHANGELOG_RELEASE.md
+        retention-days: 30
+
+  release:
+    needs: build
+    if: inputs.create_release == true
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      RELEASE_TAG: ${{ needs.build.outputs.tag }}
+      RELEASE_ASSET: ${{ needs.build.outputs.asset }}
+      RELEASE_NAME: ${{ needs.build.outputs.release_name }}
+      IS_TEST: ${{ needs.build.outputs.is_test }}
+
+    steps:
+    - name: Download release executable
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        name: ${{ env.RELEASE_ASSET }}
+        path: .
+
+    - name: Download changelog
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        name: changelog
+        path: .
+
     - name: Create GitHub Release
-      if: inputs.create_release == true
-      uses: softprops/action-gh-release@v3
+      uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
       with:
         tag_name: ${{ env.RELEASE_TAG }}
         name: ${{ env.RELEASE_NAME }}
@@ -226,66 +273,3 @@ jobs:
         prerelease: ${{ env.IS_TEST == 'true' }}
         files: ${{ env.RELEASE_ASSET }}
         token: ${{ secrets.GITHUB_TOKEN }}
-
-    - name: Update version manifest with real hash
-      if: inputs.create_release == true
-      shell: pwsh
-      run: |
-        $version = $env:RELEASE_VERSION
-        $tag = $env:RELEASE_TAG
-        $repo = $env:GITHUB_REPOSITORY
-        $assetName = $env:RELEASE_ASSET
-        $file = Get-Item $assetName
-        $hash = (Get-FileHash $assetName -Algorithm SHA256).Hash.ToLowerInvariant()
-        $manifestPath = ".github/version.json"
-
-        $manifest = [ordered]@{
-          latestVersion      = $version
-          minRequiredVersion = "0.0.1"
-          downloads          = [ordered]@{
-            exe = [ordered]@{
-              url       = "https://github.com/$repo/releases/download/$tag/$assetName"
-              sizeBytes = $file.Length
-              assetName = $assetName
-              sha256    = $hash
-            }
-          }
-          releaseNotes = ""
-          changelogUrl = "https://github.com/$repo/releases/tag/$tag"
-        }
-
-        $json = $manifest | ConvertTo-Json -Depth 5
-        $dir = Split-Path -Parent $manifestPath
-        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
-        [System.IO.File]::WriteAllText(
-          (Join-Path $PWD $manifestPath),
-          $json,
-          [System.Text.UTF8Encoding]::new($false))
-
-        Write-Host "Wrote $manifestPath for $env:RELEASE_LABEL"
-        Write-Host "  $assetName  $($file.Length) bytes  $hash"
-
-    - name: Commit updated version manifest
-      if: inputs.create_release == true
-      shell: pwsh
-      run: |
-        git config user.name  "github-actions[bot]"
-        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-        git add .github/version.json
-        git diff --cached --quiet
-        if ($LASTEXITCODE -eq 0) {
-          Write-Host "version.json unchanged"
-          exit 0
-        }
-        $label = if ($env:IS_TEST -eq "true") { "test v$env:RELEASE_VERSION" } else { "v$env:RELEASE_VERSION" }
-        git commit -m "chore: update version manifest for $label"
-        if ($LASTEXITCODE -ne 0) { throw "Failed to commit version manifest" }
-        for ($attempt = 1; $attempt -le 3; $attempt++) {
-          # Main may have moved while the release was building.
-          git pull --rebase origin main
-          if ($LASTEXITCODE -ne 0) { throw "Failed to rebase version manifest commit" }
-          git push
-          if ($LASTEXITCODE -eq 0) { exit 0 }
-          Write-Host "Push rejected, retrying after rebase ($attempt/3)"
-        }
-        throw "Failed to push version manifest after 3 attempts"
