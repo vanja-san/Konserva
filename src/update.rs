@@ -20,7 +20,7 @@ use crate::model::{APP_VERSION, UpdateAsset};
 use crate::mods::service::to_hex;
 use crate::paths::Paths;
 use crate::store;
-use crate::updater::{DOWNLOAD_FILE_NAME, HELPER_ENV, UpdateRequest};
+use crate::updater::{DOWNLOAD_FILE_NAME, HELPER_ACK, HELPER_ENV, UpdateRequest};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Prefix for the temporary copy of the app that runs in helper mode. A
@@ -305,7 +305,7 @@ pub async fn apply<F: FnMut(f32, String)>(
     cmd.env(HELPER_ENV, "1")
         .current_dir(&app_dir)
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(windows)]
     {
@@ -329,6 +329,25 @@ pub async fn apply<F: FnMut(f32, String)>(
             let _ = fs::remove_file(&downloaded);
             return Err("cannot send the update request to the helper".to_string());
         }
+    }
+    let mut helper_stdout = child.stdout.take();
+    let (ack_tx, ack_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut byte = [0u8; 1];
+        let accepted = helper_stdout
+            .as_mut()
+            .is_some_and(|out| out.read_exact(&mut byte).is_ok() && byte[0] == HELPER_ACK);
+        let _ = ack_tx.send(accepted);
+    });
+    if !ack_rx
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap_or(false)
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = fs::remove_file(&runner);
+        let _ = fs::remove_file(&downloaded);
+        return Err("update helper rejected the request".to_string());
     }
     log::info("update", "update helper launched");
     Ok(())

@@ -11,7 +11,7 @@
 //! folder.
 
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -22,6 +22,8 @@ use serde::{Deserialize, Serialize};
 pub const DOWNLOAD_FILE_NAME: &str = "konserva.update";
 /// Environment flag that tells the temporary copy to run in helper mode.
 pub const HELPER_ENV: &str = "KONSERVA_UPDATE_HELPER";
+/// Byte written to stdout once the helper accepts the update request.
+pub const HELPER_ACK: u8 = b'1';
 
 /// Request written by the main app to the helper's stdin.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,6 +54,14 @@ fn run_helper() {
         return;
     }
 
+    let mut stdout = std::io::stdout();
+    if stdout
+        .write_all(&[HELPER_ACK])
+        .and_then(|_| stdout.flush())
+        .is_err()
+    {
+        return;
+    }
     let logs = request.app_dir.join("logs");
     let _ = fs::create_dir_all(&logs);
     crate::log::init(&logs.join("konserva.log"));
@@ -73,6 +83,7 @@ fn run_helper() {
     let _ = fs::remove_file(&request.downloaded);
     if let Err(e) = Command::new(&request.app_exe)
         .current_dir(&request.app_dir)
+        .env_remove(HELPER_ENV)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
