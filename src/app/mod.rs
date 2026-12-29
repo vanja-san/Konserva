@@ -269,7 +269,7 @@ impl App {
             allow
         });
 
-        Self {
+        let mut app = Self {
             config,
             servers,
             lang,
@@ -332,7 +332,9 @@ impl App {
             console_scroll_rev: 0,
             console_rev: 0,
             just_created: HashSet::new(),
-        }
+        };
+        app.start_initial_java_scan();
+        app
     }
 
     pub fn now(&self) -> f64 {
@@ -530,6 +532,9 @@ impl App {
         let before = self.toasts.len();
         self.toasts.retain(|t| now - t.created < 4.5);
         if self.toasts.len() != before {
+            cx.notify();
+        }
+        if self.prune_saved_marks(now) {
             cx.notify();
         }
         self.maybe_check_updates(cx);

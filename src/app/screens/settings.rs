@@ -1,4 +1,6 @@
-use gpui::{AnyElement, Context, FontWeight, IntoElement, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, FontWeight, Hsla, IntoElement, SharedString, Window, div, prelude::*, px,
+};
 
 use super::super::{App, ToastKind};
 use super::Note;
@@ -7,7 +9,8 @@ use crate::components::eid_n;
 use crate::components::tokens;
 use crate::components::{
     BadgeTone, Segment, action_row, badge, card_row, dropdown, dropdown_width, input_field,
-    progress_bar, scroll_area, section, segmented, setting_row, spinner, toggle, tooltip,
+    progress_bar, scroll_area, section, section_with_status, segmented, setting_row, spinner,
+    toggle, tooltip,
 };
 use crate::events::BgMsg;
 use crate::i18n::{Lang, t, t_fmt};
@@ -21,16 +24,53 @@ use crate::paths::Paths;
 use crate::theme;
 
 const UPDATE_INTERVALS: [u32; 8] = [1, 2, 6, 12, 24, 48, 72, 168];
+const SAVED_NOTICE_SECS: f64 = 2.5;
+
+#[derive(Default)]
+struct SavedMarks {
+    at: std::collections::HashMap<&'static str, f64>,
+}
+
+impl SavedMarks {
+    fn mark(&mut self, section: &'static str, now: f64) {
+        self.at.insert(section, now);
+    }
+
+    fn clear(&mut self, section: &str) {
+        self.at.remove(section);
+    }
+
+    fn prune(&mut self, now: f64) -> bool {
+        let before = self.at.len();
+        self.at.retain(|_, saved| now - *saved < SAVED_NOTICE_SECS);
+        self.at.len() != before
+    }
+
+    fn status(
+        &self,
+        section: &str,
+        lang: Lang,
+        pal: &theme::Palette,
+        now: f64,
+    ) -> Option<(SharedString, Hsla)> {
+        let saved = *self.at.get(section)?;
+        if now - saved >= SAVED_NOTICE_SECS {
+            return None;
+        }
+        Some((t(lang, "message_changes_saved").into(), pal.success))
+    }
+}
 
 pub struct SettingsUi {
     pub ram_min: String,
     pub ram_max: String,
     pub ram_error: Option<bool>,
     pub java_scanning: bool,
+    pub java_scan_quiet: bool,
     pub java_adding: bool,
     pub pending_java_delete: Option<String>,
     pub update_status: Option<Note>,
-    pub saved_at: Option<f64>,
+    saved: SavedMarks,
 }
 
 impl SettingsUi {
@@ -40,10 +80,11 @@ impl SettingsUi {
             ram_max: config.default_ram_max.to_string(),
             ram_error: None,
             java_scanning: false,
+            java_scan_quiet: false,
             java_adding: false,
             pending_java_delete: None,
             update_status: None,
-            saved_at: None,
+            saved: SavedMarks::default(),
         }
     }
 }
@@ -69,14 +110,19 @@ fn small(pal: &theme::Palette, text: impl Into<gpui::SharedString>) -> impl Into
 }
 
 impl App {
-    fn note_saved(&mut self) {
-        self.settings_ui.saved_at = Some(self.now());
+    pub(crate) fn note_saved(&mut self, section: &'static str) {
+        let now = self.now();
+        self.settings_ui.saved.mark(section, now);
     }
 
-    fn save_and_note(&mut self, cx: &mut Context<Self>) {
+    fn save_and_note(&mut self, cx: &mut Context<Self>, section: &'static str) {
         if self.save_config_with_toast(cx) {
-            self.note_saved();
+            self.note_saved(section);
         }
+    }
+
+    pub(crate) fn prune_saved_marks(&mut self, now: f64) -> bool {
+        self.settings_ui.saved.prune(now)
     }
 
     pub(crate) fn settings_screen(
@@ -233,7 +279,7 @@ impl App {
                         let _ = weak_tray_pick.update(cx, |app, cx| {
                             app.config.minimize_to_tray_mode = mode;
                             crate::tray::set_enabled(mode != MinimizeToTrayMode::None);
-                            app.save_and_note(cx);
+                            app.save_and_note(cx, "general");
                             app.open_popup = None;
                             cx.notify();
                         });
@@ -311,7 +357,7 @@ impl App {
                         .on_click(move |_, _, cx| {
                             let _ = weak_default.update(cx, |app, cx| {
                                 if java::set_default_java(&mut app.config, &java_id_default) {
-                                    app.save_and_note(cx);
+                                    app.save_and_note(cx, "java");
                                     cx.notify();
                                 }
                             });
@@ -454,7 +500,7 @@ impl App {
                             let mode = theme_modes.get(i).copied().unwrap_or(ThemeMode::System);
                             let _ = weak_theme_pick.update(cx, |app, cx| {
                                 app.set_theme(cx, mode);
-                                app.save_and_note(cx);
+                                app.save_and_note(cx, "appearance");
                                 app.open_popup = None;
                                 cx.notify();
                             });
@@ -504,7 +550,7 @@ impl App {
                             let _ = weak_lang_pick.update(cx, |app, cx| {
                                 app.config.language = language;
                                 app.lang = Lang::resolve(language);
-                                app.save_and_note(cx);
+                                app.save_and_note(cx, "appearance");
                                 app.open_popup = None;
                                 cx.notify();
                             });
@@ -533,7 +579,7 @@ impl App {
                     move |next, _, _, cx| {
                         let _ = weak_auto.update(cx, |app, cx| {
                             app.config.console_auto_scroll = next;
-                            app.save_and_note(cx);
+                            app.save_and_note(cx, "console");
                             cx.notify();
                         });
                     },
@@ -552,7 +598,7 @@ impl App {
                     move |next, _, _, cx| {
                         let _ = weak_wrap.update(cx, |app, cx| {
                             app.config.console_word_wrap = next;
-                            app.save_and_note(cx);
+                            app.save_and_note(cx, "console");
                             cx.notify();
                         });
                     },
@@ -593,7 +639,7 @@ impl App {
                             .unwrap_or(DownloadSource::VanillaApi);
                         let _ = weak_download.update(cx, |app, cx| {
                             app.config.download_source = source;
-                            app.save_and_note(cx);
+                            app.save_and_note(cx, "download");
                             cx.notify();
                         });
                     },
@@ -660,7 +706,7 @@ impl App {
                                     }
                                 }
                             }
-                            app.save_and_note(cx);
+                            app.save_and_note(cx, "updates");
                             app.open_popup = None;
                             cx.notify();
                         });
@@ -710,7 +756,7 @@ impl App {
                             let hours = UPDATE_INTERVALS.get(i).copied().unwrap_or(24);
                             let _ = weak_pick.update(cx, |app, cx| {
                                 app.config.update_check_interval_hours = hours;
-                                app.save_and_note(cx);
+                                app.save_and_note(cx, "updates");
                                 app.open_popup = None;
                                 cx.notify();
                             });
@@ -876,6 +922,7 @@ impl App {
             .into_any_element(),
         ];
 
+        let saved = |section: &str| self.settings_ui.saved.status(section, lang, &pal, now);
         let content = div()
             .w_full()
             .px(px(tokens::PAGE_PADDING_X))
@@ -883,22 +930,53 @@ impl App {
             .pb(px(tokens::SPACE_3))
             .flex()
             .flex_col()
-            .child(section(&pal, t(lang, "settings_global"), general_rows))
-            .child(section(&pal, t(lang, "settings_java"), java_rows))
-            .child(section(&pal, t(lang, "settings_appearance"), theme_rows))
-            .child(section(&pal, t(lang, "settings_console"), console_rows))
-            .child(section(&pal, t(lang, "settings_download"), download_rows))
-            .child(section(&pal, t(lang, "settings_updates"), update_rows))
+            .child(section_with_status(
+                &pal,
+                t(lang, "settings_global"),
+                saved("general"),
+                general_rows,
+            ))
+            .child(section_with_status(
+                &pal,
+                t(lang, "settings_java"),
+                saved("java"),
+                java_rows,
+            ))
+            .child(section_with_status(
+                &pal,
+                t(lang, "settings_appearance"),
+                saved("appearance"),
+                theme_rows,
+            ))
+            .child(section_with_status(
+                &pal,
+                t(lang, "settings_console"),
+                saved("console"),
+                console_rows,
+            ))
+            .child(section_with_status(
+                &pal,
+                t(lang, "settings_download"),
+                saved("download"),
+                download_rows,
+            ))
+            .child(section_with_status(
+                &pal,
+                t(lang, "settings_updates"),
+                saved("updates"),
+                update_rows,
+            ))
             .child(section(&pal, t(lang, "settings_about"), about_rows));
 
         scroll_area("settings_scroll", &pal, cx.entity(), content).size_full()
     }
 
-    fn start_java_scan(&mut self, cx: &mut Context<Self>) {
+    fn spawn_java_scan(&mut self, quiet: bool) {
         if self.settings_ui.java_scanning {
             return;
         }
         self.settings_ui.java_scanning = true;
+        self.settings_ui.java_scan_quiet = quiet;
         let tx = self.bg_tx.clone();
         self.runtime.spawn(async move {
             let res = tokio::task::spawn_blocking(java::scan_installed_java)
@@ -906,7 +984,15 @@ impl App {
                 .map_err(|e| format!("scan failed: {e}"));
             let _ = tx.send(BgMsg::JavaScanDone(res));
         });
+    }
+
+    pub(crate) fn start_java_scan(&mut self, cx: &mut Context<Self>) {
+        self.spawn_java_scan(false);
         cx.notify();
+    }
+
+    pub(crate) fn start_initial_java_scan(&mut self) {
+        self.spawn_java_scan(true);
     }
 
     pub(crate) fn start_java_add(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
@@ -932,6 +1018,8 @@ impl App {
         result: Result<Vec<JavaInstallation>, String>,
     ) {
         self.settings_ui.java_scanning = false;
+        let quiet = self.settings_ui.java_scan_quiet;
+        self.settings_ui.java_scan_quiet = false;
         let lang = self.lang;
         match result {
             Ok(found) => {
@@ -975,22 +1063,28 @@ impl App {
                 for j in &mut self.config.java_installations {
                     j.is_default = Some(&j.id) == self.config.default_java_id.as_ref();
                 }
-                self.save_config_with_toast(cx);
-                let total = self.config.java_installations.len();
-                if total == 0 {
-                    self.push_toast(cx, ToastKind::Info, t(lang, "settings_java_scan_none"));
-                } else {
-                    let _ = added;
-                    self.push_toast(
-                        cx,
-                        ToastKind::Success,
-                        t_fmt(lang, "settings_java_scan_success", &[&total.to_string()]),
-                    );
+                if self.save_config_with_toast(cx) && !quiet {
+                    self.note_saved("java");
+                }
+                if !quiet {
+                    let total = self.config.java_installations.len();
+                    if total == 0 {
+                        self.push_toast(cx, ToastKind::Info, t(lang, "settings_java_scan_none"));
+                    } else {
+                        let _ = added;
+                        self.push_toast(
+                            cx,
+                            ToastKind::Success,
+                            t_fmt(lang, "settings_java_scan_success", &[&total.to_string()]),
+                        );
+                    }
                 }
             }
             Err(e) => {
                 crate::log::warn("java", format!("scan failed: {e}"));
-                self.push_toast(cx, ToastKind::Error, t(lang, "settings_java_scan_error"));
+                if !quiet {
+                    self.push_toast(cx, ToastKind::Error, t(lang, "settings_java_scan_error"));
+                }
             }
         }
     }
@@ -1020,7 +1114,9 @@ impl App {
                     self.config.default_java_id = Some(java.id.clone());
                 }
                 self.config.java_installations.push(java);
-                self.save_config_with_toast(cx);
+                if self.save_config_with_toast(cx) {
+                    self.note_saved("java");
+                }
                 self.push_toast(cx, ToastKind::Success, t(lang, "settings_java_added"));
             }
             Err(err) => {
@@ -1042,13 +1138,15 @@ impl App {
                 self.config.default_ram_min = min;
                 self.config.default_ram_max = max;
                 self.settings_ui.ram_error = None;
-                self.save_and_note(cx);
+                self.save_and_note(cx, "general");
             }
             (Ok(_), Ok(_)) => {
                 self.settings_ui.ram_error = Some(true);
+                self.settings_ui.saved.clear("general");
             }
             _ => {
                 self.settings_ui.ram_error = Some(true);
+                self.settings_ui.saved.clear("general");
             }
         }
     }

@@ -37,7 +37,9 @@ pub use dropdown::{dropdown, dropdown_width};
 pub use empty::empty_state;
 pub use feedback::{progress_bar, progress_bar_fluid, spinner};
 pub use input::{input_field, input_field_disabled, search_field, textarea_field};
-pub use layout::{action_row, card_row, footer_bar, group_title, section, setting_row};
+pub use layout::{
+    action_row, card_row, footer_bar, group_title, section, section_with_status, setting_row,
+};
 pub use scroll::{scroll_area, scroll_area_with};
 pub use segmented::{Segment, segmented};
 pub use toggle::{TOGGLE_HEIGHT, TOGGLE_WIDTH, toggle};

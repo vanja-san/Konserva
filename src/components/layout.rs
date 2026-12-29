@@ -1,17 +1,15 @@
 //! Layout patterns shared by all screens: page columns, sections,
 //! setting rows, footers and hairlines.
 
-use gpui::{AnyElement, Div, FontWeight, IntoElement, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Div, FontWeight, Hsla, IntoElement, SharedString, div, prelude::*, px};
 
 use super::tokens;
 use crate::theme::Palette;
 
-/// Small group heading placed above a card, inset to the card's text edge.
+/// Small group heading placed above a card.
 pub fn group_title(pal: &Palette, title: impl Into<SharedString>) -> Div {
     div()
-        .w_full()
-        .px(px(tokens::CARD_PADDING_X))
-        .pb(px(6.0))
+        .min_w(px(0.0))
         .text_size(px(tokens::OVERLINE_SIZE))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(pal.text_secondary)
@@ -20,12 +18,40 @@ pub fn group_title(pal: &Palette, title: impl Into<SharedString>) -> Div {
 
 /// Section: group heading + flat card with rows inside.
 pub fn section(pal: &Palette, title: impl Into<SharedString>, rows: Vec<AnyElement>) -> Div {
+    section_with_status(pal, title, None, rows)
+}
+
+/// Section with an optional right-aligned status label next to its heading.
+pub fn section_with_status(
+    pal: &Palette,
+    title: impl Into<SharedString>,
+    status: Option<(SharedString, Hsla)>,
+    rows: Vec<AnyElement>,
+) -> Div {
+    let mut heading = div()
+        .w_full()
+        .px(px(tokens::CARD_PADDING_X))
+        .pb(px(6.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(tokens::SPACE_2))
+        .child(group_title(pal, title));
+    if let Some((text, color)) = status {
+        heading = heading.child(
+            div()
+                .flex_none()
+                .text_size(px(tokens::OVERLINE_SIZE))
+                .text_color(color)
+                .child(text),
+        );
+    }
     div()
         .w_full()
         .flex()
         .flex_col()
         .mb(px(tokens::SPACE_4))
-        .child(group_title(pal, title))
+        .child(heading)
         .child(
             div()
                 .w_full()

@@ -274,7 +274,9 @@ impl App {
                 let _ = weak_confirm.update(cx, |app, cx| {
                     app.settings_ui.pending_java_delete = None;
                     if crate::java::remove_java(&mut app.config, &id) {
-                        app.save_config_with_toast(cx);
+                        if app.save_config_with_toast(cx) {
+                            app.note_saved("java");
+                        }
                     } else {
                         app.push_toast(
                             cx,
