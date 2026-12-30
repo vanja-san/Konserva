@@ -194,9 +194,6 @@ impl App {
         };
         crate::single::register_main_hwnd(window);
         crate::tray::start(notify.clone());
-        crate::tray::set_enabled(
-            config.minimize_to_tray_mode != crate::model::MinimizeToTrayMode::None,
-        );
 
         // Background message pump: wakes on every message, on tray nudges and
         // on a 250 ms timer for status refresh, tray polling and toast expiry.
@@ -561,7 +558,7 @@ impl App {
         let mode = self.config.minimize_to_tray_mode;
         let total = self.servers.len();
         let running = self.processes.running_count();
-        crate::tray::set_enabled(mode != crate::model::MinimizeToTrayMode::None);
+        crate::tray::set_enabled(self.in_tray);
         let key = (total, running, self.lang, mode);
         if self.tray_key != Some(key) {
             self.tray_key = Some(key);
@@ -576,7 +573,7 @@ impl App {
                     "Konserva — {}/{} {}",
                     running,
                     total,
-                    crate::i18n::t(lang, "status_running").to_lowercase()
+                    crate::i18n::t(lang, "status_running_short")
                 )
             } else {
                 crate::i18n::t(lang, "tray_tooltip").to_string()

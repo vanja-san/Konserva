@@ -269,7 +269,6 @@ impl App {
                         let mode = modes.get(idx).copied().unwrap_or(MinimizeToTrayMode::None);
                         let _ = weak_tray_pick.update(cx, |app, cx| {
                             app.config.minimize_to_tray_mode = mode;
-                            crate::tray::set_enabled(mode != MinimizeToTrayMode::None);
                             app.save_and_note(cx, "general");
                             app.open_popup = None;
                             cx.notify();

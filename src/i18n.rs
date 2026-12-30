@@ -71,6 +71,7 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         // Status bar
         "status_servers" => ("Servers", "Серверы"),
         "status_running" => ("Running", "Запущено"),
+        "status_running_short" => ("running", "запущено"),
         "status_stopped" => ("Stopped", "Остановлен"),
         "status_starting" => ("Starting...", "Запускается..."),
         "status_stopping" => ("Stopping...", "Останавливается..."),
