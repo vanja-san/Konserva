@@ -10,7 +10,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, AppContext as _, Context, Entity, IntoElement,
+    Animation, AnimationExt as _, AnyElement, AppContext as _, Context, Edges, Entity, IntoElement,
     Render, ScrollHandle, Subscription, Window, div, prelude::*, px,
 };
 use gpui_base::input::{InputState, TextareaState};
@@ -644,7 +644,18 @@ impl App {
         if let Some(entity) = self.textareas.get(key) {
             return entity.clone();
         }
-        let state = cx.new(|cx| TextareaState::new(window, cx).default_value(initial.to_string()));
+        let state = cx.new(|cx| {
+            let mut state = TextareaState::new(window, cx)
+                .rows(4)
+                .default_value(initial.to_string());
+            state.set_editor_paddings(Edges {
+                top: px(0.0),
+                right: px(crate::components::tokens::CONTROL_PADDING_X),
+                bottom: px(0.0),
+                left: px(0.0),
+            });
+            state
+        });
         let key_owned = key.to_string();
         let sub = cx.subscribe(
             &state,

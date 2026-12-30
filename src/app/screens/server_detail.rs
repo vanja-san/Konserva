@@ -13,6 +13,34 @@ use crate::process::LineKind;
 use crate::server_ops;
 use crate::theme;
 
+fn status_color(status: ServerStatus, pal: &theme::Palette) -> gpui::Hsla {
+    match status {
+        ServerStatus::Running => pal.success,
+        ServerStatus::Starting | ServerStatus::Stopping => pal.accent,
+        ServerStatus::Error => pal.danger,
+        ServerStatus::Stopped => pal.text_tertiary,
+    }
+}
+
+fn meta_separator(pal: &theme::Palette) -> gpui::Div {
+    div()
+        .flex_none()
+        .w(px(1.0))
+        .h(px(9.0))
+        .rounded(px(1.0))
+        .bg(pal.divider)
+}
+
+fn meta_label(text: impl Into<gpui::SharedString>, pal: &theme::Palette) -> gpui::Div {
+    div()
+        .flex_none()
+        .line_height(px(14.0))
+        .text_size(px(tokens::CAPTION_SIZE))
+        .text_color(pal.text_tertiary)
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
 impl App {
     pub(crate) fn server_detail_screen(
         &mut self,
@@ -46,15 +74,23 @@ impl App {
             t(lang, "play")
         };
         let play_icon = if active { Icon::Stop } else { Icon::Play };
+        let status_label = match status {
+            ServerStatus::Running => t(lang, "status_running"),
+            ServerStatus::Starting => t(lang, "status_starting"),
+            ServerStatus::Stopping => t(lang, "status_stopping"),
+            ServerStatus::Error => t(lang, "status_error"),
+            ServerStatus::Stopped => t(lang, "status_stopped"),
+        };
 
         let header = div()
             .w_full()
             .px(px(tokens::PAGE_PADDING_X))
             .pt(px(tokens::PAGE_PADDING_TOP))
+            .pb(px(tokens::SPACE_2))
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(tokens::SPACE_2))
+            .gap(px(tokens::SPACE_3))
             .child(
                 div()
                     .flex_1()
@@ -72,39 +108,49 @@ impl App {
                             .gap(px(tokens::TITLE_DESC_GAP))
                             .child(
                                 div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .min_w(px(0.0))
                                     .overflow_hidden()
                                     .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_size(px(tokens::TITLE_SIZE))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(pal.text)
-                                    .child(server.name.clone()),
+                                    .child(
+                                        div()
+                                            .min_w(px(0.0))
+                                            .overflow_hidden()
+                                            .line_height(px(22.0))
+                                            .text_ellipsis()
+                                            .text_size(px(tokens::TITLE_SIZE))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(pal.text)
+                                            .child(server.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .line_height(px(16.0))
+                                            .text_size(px(tokens::CAPTION_SIZE))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(status_color(status, &pal))
+                                            .child(status_label),
+                                    ),
                             )
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap(px(6.0))
-                                    .text_size(px(tokens::CAPTION_SIZE))
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
                                     .whitespace_nowrap()
-                                    .child(
-                                        div()
-                                            .text_color(pal.text_secondary)
-                                            .child(server.mc_version.clone()),
-                                    )
-                                    .child(div().text_color(pal.text_tertiary).child("·"))
-                                    .child(
-                                        div()
-                                            .text_color(pal.text_secondary)
-                                            .child(server.loader_type().display_name()),
-                                    )
-                                    .child(div().text_color(pal.text_tertiary).child("·"))
-                                    .child(div().text_color(pal.text_tertiary).child(format!(
-                                        "{} {}",
-                                        t(lang, "port"),
-                                        server.port
-                                    ))),
+                                    .child(meta_label(server.mc_version.clone(), &pal))
+                                    .child(meta_separator(&pal))
+                                    .child(meta_label(server.loader_type().display_name(), &pal))
+                                    .child(meta_separator(&pal))
+                                    .child(meta_label(
+                                        format!("{} {}", t(lang, "port"), server.port),
+                                        &pal,
+                                    )),
                             ),
                     ),
             )
@@ -185,10 +231,10 @@ impl App {
             items.push(Segment::with_icon(label, icon));
             tab_ids.push(1);
         }
-        items.push(Segment::icon(Icon::Gear, t(lang, "tab_settings")));
-        tab_ids.push(2);
         items.push(Segment::icon(Icon::ToggleAll, t(lang, "tab_properties")));
         tab_ids.push(3);
+        items.push(Segment::icon(Icon::Gear, t(lang, "tab_settings")));
+        tab_ids.push(2);
         let selected = tab_ids
             .iter()
             .position(|&id| id == self.detail_tab)
@@ -245,18 +291,10 @@ impl App {
                 div()
                     .w_full()
                     .px(px(tokens::PAGE_PADDING_X))
-                    .pt(px(tokens::SPACE_2))
+                    .pb(px(tokens::SPACE_2))
                     .child(tabs),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .pt(px(tokens::SPACE_1))
-                    .child(body),
-            )
+            .child(div().flex_1().min_h(px(0.0)).flex().flex_col().child(body))
     }
 
     fn console_tab(
@@ -322,7 +360,15 @@ impl App {
                 self.console_scroll.clone(),
                 &pal,
                 cx.entity(),
-                div().flex().flex_col().gap(px(2.0)).children(rows),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .px(px(tokens::SPACE_3))
+                    .py(px(tokens::SPACE_3))
+                    .when(wrap, |d| d.w_full())
+                    .when(!wrap, |d| d.flex_none())
+                    .children(rows),
             )
             .flex_1()
             .min_h(px(0.0))
@@ -335,7 +381,7 @@ impl App {
             .min_h(px(0.0))
             .mx(px(tokens::PAGE_PADDING_X))
             .mb(px(bottom_gap))
-            .p(px(tokens::SPACE_3))
+            .p(px(tokens::SPACE_1))
             .flex()
             .flex_col()
             .rounded(px(tokens::RADIUS_LG))

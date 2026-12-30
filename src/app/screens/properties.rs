@@ -452,8 +452,7 @@ impl App {
         let content = div()
             .w_full()
             .px(px(tokens::PAGE_PADDING_X))
-            .pt(px(tokens::SPACE_1))
-            .pb(px(tokens::SPACE_2))
+            .pb(px(tokens::SPACE_3))
             .flex()
             .flex_col()
             .children(sections_el);

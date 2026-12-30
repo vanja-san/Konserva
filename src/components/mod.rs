@@ -40,7 +40,7 @@ pub use input::{input_field, input_field_disabled, search_field, textarea_field}
 pub use layout::{
     action_row, card_row, footer_bar, group_title, section, section_with_status, setting_row,
 };
-pub use scroll::{scroll_area, scroll_area_with};
+pub use scroll::{PageScroll, scroll_area, scroll_area_with};
 pub use segmented::{Segment, segmented};
 pub use toggle::{TOGGLE_HEIGHT, TOGGLE_WIDTH, toggle};
 pub use tooltip::tooltip;

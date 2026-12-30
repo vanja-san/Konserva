@@ -1,7 +1,7 @@
 //! Button component: labelled and icon buttons with variants and sizes,
 //! built on gpui-base's unstyled Button (click/keyboard/focus behavior).
 
-use gpui::{ElementId, FontWeight, IntoElement, prelude::*, px};
+use gpui::{ElementId, FontWeight, IntoElement, div, prelude::*, px};
 use gpui_base::{Button as BaseButton, Disableable as _};
 
 use super::tokens;
@@ -143,7 +143,13 @@ pub fn button(
                 .active(move |s| s.bg(c.fill_pressed).border_color(c.border_pressed))
         });
     if let Some(ic) = icon {
-        b = b.child(icons::icon(ic, icon_size, c.fg, 1.7).into_any_element());
+        let ic = icons::icon(ic, icon_size, c.fg, 1.7).into_any_element();
+        if label.is_empty() {
+            b = b.child(ic);
+        } else {
+            // Font descenders push text ink below the line box centre, so shift the icon down to match it.
+            b = b.child(div().flex_none().top(px(1.0)).child(ic));
+        }
     }
     if !label.is_empty() {
         b = b.child(label.to_string());

@@ -5,38 +5,60 @@ use gpui::{
 use super::super::{App, Screen, ServerContextMenu, ToastKind};
 use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::tokens;
-use crate::components::{TileTone, eid_n, scroll_area, tooltip};
 use crate::components::{dropdown, dropdown_width};
-use crate::components::{empty_state, search_field, tile};
+use crate::components::{eid_n, scroll_area};
+use crate::components::{empty_state, search_field};
 use crate::i18n::t;
 use crate::icons::{self, Icon};
 use crate::model::{Server, ServerStatus};
 use crate::server_ops;
-use crate::theme::Palette;
+use crate::theme::{self, Palette};
+
+fn meta_separator(pal: &Palette) -> gpui::Div {
+    div()
+        .flex_none()
+        .w(px(1.0))
+        .h(px(9.0))
+        .rounded(px(1.0))
+        .bg(pal.divider)
+}
+
+fn meta_label(text: impl Into<gpui::SharedString>, pal: &Palette) -> gpui::Div {
+    div()
+        .flex_none()
+        .line_height(px(14.0))
+        .text_size(px(tokens::CAPTION_SIZE))
+        .text_color(pal.text_tertiary)
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+fn status_color(status: ServerStatus, pal: &Palette) -> gpui::Hsla {
+    match status {
+        ServerStatus::Running => pal.success,
+        ServerStatus::Starting | ServerStatus::Stopping => pal.accent,
+        ServerStatus::Error => pal.danger,
+        ServerStatus::Stopped => pal.text_tertiary,
+    }
+}
+
+fn status_text(
+    text: impl Into<gpui::SharedString>,
+    status: ServerStatus,
+    pal: &Palette,
+) -> gpui::Div {
+    div()
+        .flex_none()
+        .line_height(px(16.0))
+        .text_size(px(tokens::CAPTION_SIZE))
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .text_color(status_color(status, pal))
+        .child(text.into())
+}
 
 fn sort_key_name(s: &Server) -> String {
     s.name.to_lowercase()
-}
-
-/// Dot color and halo alpha for a server status. Starting/Stopping pulse the
-/// halo smoothly (one breath every 1.4 s) instead of flipping colors.
-fn status_dot(pal: &Palette, status: ServerStatus, now: f64) -> (gpui::Hsla, f32) {
-    let base_halo = if pal.is_dark {
-        0x38 as f32 / 255.0
-    } else {
-        0x26 as f32 / 255.0
-    };
-    match status {
-        ServerStatus::Running => (pal.success, base_halo),
-        ServerStatus::Starting | ServerStatus::Stopping => {
-            let phase = ((now / 1.4) as f32) * std::f32::consts::TAU;
-            let breath =
-                crate::theme::ease_in_out(0.5 + 0.5 * (phase - std::f32::consts::FRAC_PI_2).sin());
-            (pal.accent, 0.10 + breath * 0.40)
-        }
-        ServerStatus::Error => (pal.danger, base_halo),
-        ServerStatus::Stopped => (pal.status_gray, 0.0),
-    }
 }
 
 impl App {
@@ -245,230 +267,193 @@ impl App {
             ord.then_with(|| sort_key_name(sa).cmp(&sort_key_name(sb)))
         });
 
-        let body: AnyElement =
-            if filtered.is_empty() {
-                empty_state(
+        let body: AnyElement = if filtered.is_empty() {
+            empty_state(
+                &pal,
+                Icon::Server,
+                t(lang, "no_servers"),
+                t(lang, "create_first_server"),
+            )
+            .into_any_element()
+        } else {
+            let mut cards: Vec<AnyElement> = Vec::with_capacity(filtered.len());
+            for (rank, &idx) in filtered.iter().enumerate() {
+                let server = &self.servers[idx];
+                let status = self.processes.status(&server.id);
+                let active = matches!(
+                    status,
+                    ServerStatus::Starting | ServerStatus::Running | ServerStatus::Stopping
+                );
+                let id = server.id.clone();
+
+                let weak_toggle = weak.clone();
+                let id_toggle = id.clone();
+                let play_label = if active {
+                    t(lang, "stop")
+                } else {
+                    t(lang, "play")
+                };
+                let play_icon = if active { Icon::Stop } else { Icon::Play };
+                let play = button(
+                    eid_n("card_play", idx),
+                    play_label,
+                    Some(play_icon),
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
                     &pal,
-                    Icon::Server,
-                    t(lang, "no_servers"),
-                    t(lang, "create_first_server"),
+                    true,
                 )
-                .into_any_element()
-            } else {
-                let now = self.now();
-                let mut cards: Vec<AnyElement> = Vec::with_capacity(filtered.len());
-                for &idx in &filtered {
-                    let server = &self.servers[idx];
-                    let status = self.processes.status(&server.id);
-                    let active = matches!(
-                        status,
-                        ServerStatus::Starting | ServerStatus::Running | ServerStatus::Stopping
-                    );
-                    let id = server.id.clone();
-                    let (dot_color, halo_alpha) = status_dot(&pal, status, now);
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = weak_toggle.update(cx, |app, cx| {
+                        app.toggle_server(cx, &id_toggle);
+                    });
+                });
 
-                    let weak_toggle = weak.clone();
-                    let id_toggle = id.clone();
-                    let play = {
-                        let (bg, hover_bg, fg, icon) = if active {
-                            (
-                                pal.danger_fill,
-                                pal.danger_fill_hover,
-                                crate::theme::c(0xFFFFFF),
-                                Icon::Stop,
-                            )
-                        } else {
-                            (
-                                pal.accent_soft(),
-                                pal.accent.opacity(0.28),
-                                pal.accent,
-                                Icon::Play,
-                            )
-                        };
-                        let play_tip = if active {
-                            t(lang, "stop")
-                        } else {
-                            t(lang, "play")
-                        };
-                        gpui_base::Button::new(eid_n("card_play", idx))
-                            .size(px(PLAY_SIZE))
-                            .rounded(px(PLAY_SIZE / 2.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(bg)
-                            .cursor(gpui::CursorStyle::PointingHand)
-                            .hover(move |s| s.bg(hover_bg))
-                            .tooltip(tooltip(play_tip, &pal))
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                let _ = weak_toggle.update(cx, |app, cx| {
-                                    app.toggle_server(cx, &id_toggle);
-                                });
-                            })
-                            .child(icons::icon(icon, 14.0, fg, 1.9).into_any_element())
-                    };
+                let weak_open = weak.clone();
+                let id_open = id.clone();
+                let weak_menu = weak.clone();
+                let id_menu = id.clone();
 
-                    const PLAY_SIZE: f32 = 28.0;
-                    let weak_open = weak.clone();
-                    let id_open = id.clone();
-                    let weak_menu = weak.clone();
-                    let id_menu = id.clone();
-
-                    let status_label = match status {
-                        ServerStatus::Running => t(lang, "status_running"),
-                        ServerStatus::Starting => t(lang, "status_starting"),
-                        ServerStatus::Stopping => t(lang, "status_stopping"),
-                        ServerStatus::Error => t(lang, "status_error"),
-                        ServerStatus::Stopped => t(lang, "status_stopped"),
-                    };
-                    let dot_el = div()
-                        .id(eid_n("card_status", idx))
-                        .tooltip(tooltip(status_label, &pal))
-                        .size(px(16.0))
+                let status_label = match status {
+                    ServerStatus::Running => t(lang, "status_running"),
+                    ServerStatus::Starting => t(lang, "status_starting"),
+                    ServerStatus::Stopping => t(lang, "status_stopping"),
+                    ServerStatus::Error => t(lang, "status_error"),
+                    ServerStatus::Stopped => t(lang, "status_stopped"),
+                };
+                cards.push(
+                    div()
+                        .id(eid_n("server-card", idx))
+                        .group("server-card")
+                        .w_full()
+                        .mb(px(6.0))
+                        .px(px(tokens::SPACE_3))
+                        .py(px(8.0))
                         .flex()
                         .items_center()
-                        .justify_center()
-                        .rounded(px(tokens::RADIUS_LG))
-                        .bg(dot_color.opacity(halo_alpha))
+                        .gap(px(tokens::LIST_TILE_GAP))
+                        .rounded(px(tokens::RADIUS_MD))
+                        .bg(pal.card)
+                        .border_1()
+                        .border_color(pal.card)
+                        .cursor(gpui::CursorStyle::PointingHand)
+                        .hover(move |s| s.bg(pal.card_hover).border_color(pal.border))
+                        .on_click(move |_, _, cx| {
+                            let _ = weak_open.update(cx, |app, cx| {
+                                app.console_input.clear();
+                                app.queue_input("console_command", "");
+                                app.detail_tab = 0;
+                                app.screen = Screen::ServerDetail(id_open.clone());
+                                app.open_popup = None;
+                                app.server_context_menu = None;
+                                cx.notify();
+                            });
+                        })
+                        .on_aux_click(move |ev, _, cx| {
+                            if !ev.is_right_click() {
+                                return;
+                            }
+                            let pos = ev.position();
+                            cx.stop_propagation();
+                            let _ = weak_menu.update(cx, |app, cx| {
+                                app.open_popup = None;
+                                app.server_context_menu = Some(ServerContextMenu {
+                                    server_id: id_menu.clone(),
+                                    x: f32::from(pos.x),
+                                    y: f32::from(pos.y),
+                                });
+                                cx.notify();
+                            });
+                        })
                         .child(
                             div()
-                                .size(px(8.0))
-                                .rounded(px(tokens::RADIUS_SM))
-                                .bg(dot_color),
-                        );
-
-                    cards.push(
-                        div()
-                            .id(eid_n("server-card", idx))
-                            .group("server-card")
-                            .w_full()
-                            .h(px(tokens::LIST_ITEM_HEIGHT))
-                            .mb(px(6.0))
-                            .px(px(tokens::LIST_PADDING_X))
-                            .flex()
-                            .items_center()
-                            .gap(px(tokens::LIST_TILE_GAP))
-                            .rounded(px(tokens::RADIUS_LG))
-                            .bg(pal.card)
-                            .border_1()
-                            .border_color(pal.card)
-                            .cursor(gpui::CursorStyle::PointingHand)
-                            .hover(move |s| s.bg(pal.card_hover).border_color(pal.border))
-                            .on_click(move |_, _, cx| {
-                                let _ = weak_open.update(cx, |app, cx| {
-                                    app.console_input.clear();
-                                    app.queue_input("console_command", "");
-                                    app.detail_tab = 0;
-                                    app.screen = Screen::ServerDetail(id_open.clone());
-                                    app.open_popup = None;
-                                    app.server_context_menu = None;
-                                    cx.notify();
-                                });
-                            })
-                            .on_aux_click(move |ev, _, cx| {
-                                if !ev.is_right_click() {
-                                    return;
-                                }
-                                let pos = ev.position();
-                                cx.stop_propagation();
-                                let _ = weak_menu.update(cx, |app, cx| {
-                                    app.open_popup = None;
-                                    app.server_context_menu = Some(ServerContextMenu {
-                                        server_id: id_menu.clone(),
-                                        x: f32::from(pos.x),
-                                        y: f32::from(pos.y),
-                                    });
-                                    cx.notify();
-                                });
-                            })
-                            // Out of flow so the status stripe does not widen the gap before the icon.
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left(px(4.0))
-                                    .top(px(0.0))
-                                    .bottom(px(0.0))
-                                    .flex()
-                                    .items_center()
-                                    .child(div().w(px(3.0)).h(px(18.0)).rounded(px(2.0)).bg(
-                                        if status != ServerStatus::Stopped {
-                                            dot_color
-                                        } else {
-                                            gpui::transparent_black()
-                                        },
-                                    )),
-                            )
-                            .child(tile(TileTone::Neutral, Icon::Cube, 36.0, 19.0, &pal))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(tokens::TITLE_DESC_GAP))
-                                    .child(
-                                        div()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .text_size(px(tokens::HEADING_SIZE))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(pal.text)
-                                            .child(server.name.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(6.0))
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_size(px(tokens::CAPTION_SIZE))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(
-                                                div()
-                                                    .text_color(pal.text_secondary)
-                                                    .child(server.mc_version.clone()),
-                                            )
-                                            .child(div().text_color(pal.text_tertiary).child("·"))
-                                            .child(
-                                                div()
-                                                    .text_color(pal.text_secondary)
-                                                    .child(server.loader_type().display_name()),
-                                            )
-                                            .child(div().text_color(pal.text_tertiary).child("·"))
-                                            .child(div().text_color(pal.text_tertiary).child(
-                                                format!("{} {}", t(lang, "port"), server.port),
-                                            )),
-                                    ),
-                            )
-                            .child(play)
-                            .child(dot_el)
-                            .child(
-                                icons::icon(Icon::ChevronRight, 17.0, pal.text_tertiary, 1.7)
-                                    .into_any_element(),
-                            )
-                            .into_any_element(),
-                    );
-                }
-                scroll_area(
-                    "servers_scroll",
-                    &pal,
-                    cx.entity(),
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .pt(px(tokens::SPACE_3))
-                        .pb(px(10.0))
-                        .px(px(tokens::PAGE_PADDING_X))
-                        .children(cards),
-                )
-                .flex_1()
-                .min_h(px(0.0))
-                .into_any_element()
-            };
+                                .flex_none()
+                                .w(px(22.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .line_height(px(14.0))
+                                .font_family(theme::FONT_MONO)
+                                .text_size(px(tokens::OVERLINE_SIZE))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(pal.text_tertiary)
+                                .child(format!("{:02}", rank + 1)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(tokens::TITLE_DESC_GAP))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .min_w(px(0.0))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .child(
+                                            div()
+                                                .min_w(px(0.0))
+                                                .overflow_hidden()
+                                                .line_height(px(18.0))
+                                                .text_ellipsis()
+                                                .text_size(px(tokens::HEADING_SIZE))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(pal.text)
+                                                .child(server.name.clone()),
+                                        )
+                                        .child(status_text(status_label, status, &pal)),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .min_w(px(0.0))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .child(meta_label(server.mc_version.clone(), &pal))
+                                        .child(meta_separator(&pal))
+                                        .child(meta_label(
+                                            server.loader_type().display_name(),
+                                            &pal,
+                                        ))
+                                        .child(meta_separator(&pal))
+                                        .child(meta_label(
+                                            format!("{} {}", t(lang, "port"), server.port),
+                                            &pal,
+                                        )),
+                                ),
+                        )
+                        .child(play)
+                        .child(
+                            icons::icon(Icon::ChevronRight, 15.0, pal.text_tertiary, 1.7)
+                                .into_any_element(),
+                        )
+                        .into_any_element(),
+                );
+            }
+            scroll_area(
+                "servers_scroll",
+                &pal,
+                cx.entity(),
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .pt(px(tokens::SPACE_3))
+                    .pb(px(10.0))
+                    .px(px(tokens::PAGE_PADDING_X))
+                    .children(cards),
+            )
+            .flex_1()
+            .min_h(px(0.0))
+            .into_any_element()
+        };
 
         div()
             .size_full()

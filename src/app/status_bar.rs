@@ -109,7 +109,7 @@ impl App {
                     pal.text_tertiary
                 },
                 running.to_string(),
-                t(lang, "status_running").to_string(),
+                t(lang, "filter_running").to_string(),
             ))
             .child(item(
                 "status_cpu_item",

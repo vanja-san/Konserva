@@ -5,7 +5,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use gpui::{App, Div, Entity, IntoElement, ScrollEvent, ScrollHandle, div, prelude::*, px};
+use gpui::{
+    App, Div, Entity, EntityId, IntoElement, Pixels, Point, ScrollEvent, ScrollHandle, div, point,
+    prelude::*, px,
+};
 use gpui_base::{Scrollbar, ScrollbarMode};
 
 use super::eid;
@@ -77,6 +80,47 @@ fn schedule_redraw<T: 'static>(view: Entity<T>, cx: &mut App) {
     .detach();
 }
 
+/// Wheel target for a page area, so a nested control can relay scroll steps.
+#[derive(Clone)]
+pub struct PageScroll {
+    key: String,
+    handle: ScrollHandle,
+    view: EntityId,
+}
+
+impl PageScroll {
+    /// Resolves the persistent handle of the scroll area rendered under `key`.
+    pub fn new<T: 'static>(key: &str, view: &Entity<T>) -> Self {
+        Self {
+            key: key.to_string(),
+            handle: page_handle(key),
+            view: view.entity_id(),
+        }
+    }
+
+    /// Moves the page by `delta`, clamping at its edges and refreshing the bar.
+    pub fn wheel(&self, delta: Point<Pixels>, cx: &mut App) {
+        let offset = self.handle.offset();
+        let max = self.handle.max_offset();
+        let next = point(
+            (offset.x + delta.x).clamp(-max.x, px(0.0)),
+            (offset.y + delta.y).clamp(-max.y, px(0.0)),
+        );
+        if next == offset {
+            return;
+        }
+        self.handle.set_offset(next);
+        mark_scrolled(&self.key);
+        cx.notify(self.view);
+        let view = self.view;
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(BAR_IDLE).await;
+            cx.update(|cx| cx.notify(view));
+        })
+        .detach();
+    }
+}
+
 /// Scrollable page area driven by a handle stored per `key`.
 pub fn scroll_area<T: 'static>(
     key: impl Into<String>,
@@ -86,10 +130,10 @@ pub fn scroll_area<T: 'static>(
 ) -> Div {
     let key = key.into();
     let handle = page_handle(&key);
-    scroll_area_with(key, handle, pal, view, content)
+    scroll_area_inner(key, handle, pal, view, content, false)
 }
 
-/// Scrollable page area with a caller-owned handle (for example the console).
+/// Scrollable area with a caller-owned handle, scrolling on both axes.
 pub fn scroll_area_with<T: 'static>(
     key: impl Into<String>,
     handle: ScrollHandle,
@@ -98,6 +142,17 @@ pub fn scroll_area_with<T: 'static>(
     content: impl IntoElement,
 ) -> Div {
     let key = key.into();
+    scroll_area_inner(key, handle, pal, view, content, true)
+}
+
+fn scroll_area_inner<T: 'static>(
+    key: String,
+    handle: ScrollHandle,
+    pal: &Palette,
+    view: Entity<T>,
+    content: impl IntoElement,
+    both_axes: bool,
+) -> Div {
     let pal = *pal;
     let bar_visible = page_visible(&key, Instant::now());
 
@@ -113,8 +168,9 @@ pub fn scroll_area_with<T: 'static>(
         .flex_1()
         .min_h(px(0.0))
         .w_full()
-        .overflow_y_scroll()
         .track_scroll(&handle)
+        .when(both_axes, |d| d.flex().items_start().overflow_x_scroll())
+        .overflow_y_scroll()
         .on_hover(move |hovered, _window, cx| {
             if set_hovered(&hover_key, *hovered) {
                 hover_view.update(cx, |_, cx| cx.notify());
@@ -129,32 +185,32 @@ pub fn scroll_area_with<T: 'static>(
 
     let mut area = div().relative().flex().flex_col().w_full().child(scroll);
     if bar_visible {
-        area = area.child(
+        let bar = if both_axes {
+            Scrollbar::new(&handle)
+        } else {
             Scrollbar::vertical(&handle)
-                .id(bar_id)
-                .mode(ScrollbarMode::Always)
-                .styles(move |s| {
-                    s.track(|t| t.bg(gpui::transparent_black()).width(px(10.0)))
-                        .thumb(move |t| {
-                            t.bg(pal.text_tertiary.opacity(0.7))
-                                .width(px(4.0))
-                                .inset(px(3.0))
-                                .radius(px(2.0))
-                        })
-                        .thumb_hover(move |t| {
-                            t.bg(pal.text_secondary)
-                                .width(px(8.0))
-                                .inset(px(1.0))
-                                .radius(px(4.0))
-                        })
-                        .thumb_active(move |t| {
-                            t.bg(pal.text_secondary)
-                                .width(px(8.0))
-                                .inset(px(1.0))
-                                .radius(px(4.0))
-                        })
-                }),
-        );
+        };
+        area = area.child(bar.id(bar_id).mode(ScrollbarMode::Always).styles(move |s| {
+            s.track(|t| t.bg(gpui::transparent_black()).width(px(10.0)))
+                .thumb(move |t| {
+                    t.bg(pal.text_tertiary.opacity(0.7))
+                        .width(px(4.0))
+                        .inset(px(3.0))
+                        .radius(px(2.0))
+                })
+                .thumb_hover(move |t| {
+                    t.bg(pal.text_secondary)
+                        .width(px(8.0))
+                        .inset(px(1.0))
+                        .radius(px(4.0))
+                })
+                .thumb_active(move |t| {
+                    t.bg(pal.text_secondary)
+                        .width(px(8.0))
+                        .inset(px(1.0))
+                        .radius(px(4.0))
+                })
+        }));
     }
     area
 }

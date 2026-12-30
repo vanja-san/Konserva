@@ -1142,13 +1142,14 @@ impl App {
 
         let header = div()
             .w_full()
-            .px(px(tokens::PAGE_PADDING_X))
-            .pt(px(tokens::SPACE_1))
+            .px(px(tokens::SPACE_3))
+            .pt(px(tokens::SPACE_2))
+            .pb(px(tokens::SPACE_2))
             .flex()
             .items_center()
             .gap(px(tokens::SPACE_2))
             .child(left)
-            .child(actions);
+            .when(!items.is_empty(), |d| d.child(actions));
 
         // ---------- Progress / status line ----------
         let checking = self.mods_ui.checking;
@@ -1176,8 +1177,8 @@ impl App {
             status_line = Some(
                 div()
                     .w_full()
-                    .px(px(tokens::PAGE_PADDING_X))
-                    .pt(px(4.0))
+                    .px(px(tokens::SPACE_3))
+                    .pt(px(tokens::SPACE_1))
                     .flex()
                     .items_center()
                     .gap(px(6.0))
@@ -1194,8 +1195,8 @@ impl App {
             status_line = Some(
                 div()
                     .w_full()
-                    .px(px(tokens::PAGE_PADDING_X))
-                    .pt(px(4.0))
+                    .px(px(tokens::SPACE_3))
+                    .pt(px(tokens::SPACE_1))
                     .child(
                         div()
                             .text_size(px(tokens::CAPTION_SIZE))
@@ -1435,9 +1436,9 @@ impl App {
                     .w_full()
                     .flex()
                     .flex_col()
-                    .px(px(tokens::PAGE_PADDING_X))
-                    .pt(px(2.0))
-                    .pb(px(10.0))
+                    .px(px(tokens::SPACE_3))
+                    .pt(px(tokens::SPACE_1))
+                    .pb(px(tokens::SPACE_2))
                     .children(cards),
             )
             .flex_1()
@@ -1449,10 +1450,22 @@ impl App {
             .size_full()
             .flex()
             .flex_col()
-            .child(header)
-            .children(status_line)
-            .child(div().h(px(tokens::SPACE_3)))
-            .child(body)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .mx(px(tokens::PAGE_PADDING_X))
+                    .mb(px(tokens::SPACE_3))
+                    .flex()
+                    .flex_col()
+                    .rounded(px(tokens::RADIUS_LG))
+                    .bg(pal.console_bg)
+                    .border_1()
+                    .border_color(pal.border)
+                    .child(header)
+                    .children(status_line)
+                    .child(body),
+            )
             .into_any_element()
     }
 }

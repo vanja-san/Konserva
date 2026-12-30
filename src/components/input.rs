@@ -2,11 +2,12 @@
 //! wrapping gpui-base's Input / Textarea editors (editing, selection, IME).
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, Entity, EntityId, IntoElement, MouseButton, Stateful, Window,
-    div, prelude::*, px,
+    App, ClickEvent, DispatchPhase, Div, ElementId, Entity, EntityId, IntoElement, MouseButton,
+    ScrollEvent, Stateful, Window, canvas, div, prelude::*, px,
 };
 use gpui_base::input::{Input, InputState, Textarea, TextareaState};
 
+use super::scroll::PageScroll;
 use super::tokens;
 use crate::icons::{self, Icon};
 use crate::theme::Palette;
@@ -148,16 +149,67 @@ pub fn search_field(
 /// Multiline monospace field (for example JVM arguments).
 pub fn textarea_field(
     state: &Entity<TextareaState>,
+    page_scroll: Option<PageScroll>,
     pal: &Palette,
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
     let focused = focused_textarea(state, window, cx);
+    let wheel_state = state.clone();
+    let wheel = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _cx| {
+            let state = wheel_state.clone();
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || !bounds.contains(&event.position) {
+                    return;
+                }
+                let focused = state
+                    .read(cx)
+                    .presentation()
+                    .focus_handle()
+                    .is_focused(window);
+                let delta = event.delta.pixel_delta(window.line_height());
+                if !focused {
+                    if let Some(page) = &page_scroll {
+                        page.wheel(delta, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                let can_scroll = {
+                    let state = state.read(cx);
+                    let content = state.content_height_f64();
+                    let viewport = f64::from(f32::from(state.input_bounds().size.height));
+                    if content <= viewport {
+                        false
+                    } else if delta.y == px(0.0) {
+                        true
+                    } else {
+                        let current = state.scroll_y_f64();
+                        let next = (current + f64::from(f32::from(delta.y)))
+                            .clamp((viewport - content).min(0.0), 0.0);
+                        (next - current).abs() > f64::EPSILON
+                    }
+                };
+                // Let the editor scroll itself so its scrollbar reveals; swallow edges so the page stays put.
+                if !can_scroll {
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .right_0()
+    .bottom_0();
     gpui::div()
         .id(shell_id("textarea_field", state.entity_id()))
+        .relative()
         .w_full()
         .min_h(px(72.0))
-        .px(px(tokens::CONTROL_PADDING_X))
+        .pl(px(tokens::CONTROL_PADDING_X))
         .py(px(tokens::SPACE_2))
         .flex()
         .rounded(px(tokens::RADIUS_MD))
@@ -167,6 +219,7 @@ pub fn textarea_field(
         .font_family(crate::theme::FONT_MONO)
         .text_size(px(12.0))
         .text_color(pal.text)
+        .cursor(gpui::CursorStyle::IBeam)
         .hover(move |s| {
             if focused {
                 s
@@ -180,5 +233,6 @@ pub fn textarea_field(
                 state.update(cx, |state, cx| state.focus(window, cx));
             }
         })
+        .child(wheel)
         .child(Textarea::new(state))
 }

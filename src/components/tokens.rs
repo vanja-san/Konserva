@@ -26,7 +26,7 @@ pub const CONTROL_PADDING_X: f32 = 10.0;
 pub const LIST_PADDING_X: f32 = SPACE_3;
 pub const LIST_TILE_GAP: f32 = 10.0;
 pub const CARD_PADDING_X: f32 = SPACE_3;
-pub const ROW_PADDING_Y: f32 = 9.0;
+pub const ROW_PADDING_Y: f32 = 8.0;
 /// Gap between a title and the description or hint below it.
 pub const TITLE_DESC_GAP: f32 = 2.0;
 pub const ACTION_GAP: f32 = 6.0;

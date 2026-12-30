@@ -6,22 +6,23 @@ use gpui::{AnyElement, Div, FontWeight, Hsla, IntoElement, SharedString, div, pr
 use super::tokens;
 use crate::theme::Palette;
 
-/// Small group heading placed above a card.
+/// Section heading used inside panel headers.
 pub fn group_title(pal: &Palette, title: impl Into<SharedString>) -> Div {
     div()
         .min_w(px(0.0))
-        .text_size(px(tokens::OVERLINE_SIZE))
+        .line_height(px(20.0))
+        .text_size(px(tokens::HEADING_SIZE))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(pal.text_secondary)
+        .text_color(pal.text)
         .child(title.into())
 }
 
-/// Section: group heading + flat card with rows inside.
+/// Section: one panel with a header and rows, matching the console/mods panels.
 pub fn section(pal: &Palette, title: impl Into<SharedString>, rows: Vec<AnyElement>) -> Div {
     section_with_status(pal, title, None, rows)
 }
 
-/// Section with an optional right-aligned status label next to its heading.
+/// Section with an optional right-aligned status label in its header.
 pub fn section_with_status(
     pal: &Palette,
     title: impl Into<SharedString>,
@@ -31,17 +32,21 @@ pub fn section_with_status(
     let mut heading = div()
         .w_full()
         .px(px(tokens::CARD_PADDING_X))
-        .pb(px(6.0))
+        .py(px(tokens::SPACE_2))
         .flex()
         .items_center()
         .justify_between()
         .gap(px(tokens::SPACE_2))
+        .border_b_1()
+        .border_color(pal.divider)
         .child(group_title(pal, title));
     if let Some((text, color)) = status {
         heading = heading.child(
             div()
                 .flex_none()
-                .text_size(px(tokens::OVERLINE_SIZE))
+                .line_height(px(16.0))
+                .text_size(px(tokens::CAPTION_SIZE))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(color)
                 .child(text),
         );
@@ -50,19 +55,13 @@ pub fn section_with_status(
         .w_full()
         .flex()
         .flex_col()
-        .mb(px(tokens::SPACE_4))
+        .mb(px(tokens::SPACE_3))
+        .rounded(px(tokens::RADIUS_LG))
+        .bg(pal.console_bg)
+        .border_1()
+        .border_color(pal.border)
         .child(heading)
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .rounded(px(tokens::RADIUS_LG))
-                .bg(pal.card)
-                .border_1()
-                .border_color(pal.border)
-                .children(rows),
-        )
+        .child(div().w_full().flex().flex_col().children(rows))
 }
 
 /// Row of a section card: title + description on the left, control on the right.
@@ -92,13 +91,16 @@ pub fn setting_row(
                 .gap(px(tokens::TITLE_DESC_GAP))
                 .child(
                     div()
+                        .line_height(px(18.0))
                         .text_size(px(tokens::BODY_SIZE))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.text)
                         .child(title.into()),
                 )
                 .when(!desc.is_empty(), |col| {
                     col.child(
                         div()
+                            .line_height(px(16.0))
                             .text_size(px(tokens::CAPTION_SIZE))
                             .text_color(pal.text_tertiary)
                             .child(desc),

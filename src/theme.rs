@@ -4,7 +4,9 @@
 use std::time::Duration;
 
 use gpui::{App, Hsla, Rgba, Window, WindowBackgroundAppearance, rgb};
-use gpui_base::{ScrollbarMode, ScrollbarMotion, ScrollbarTheme, Theme, ThemeAppearance};
+use gpui_base::{
+    ScrollbarMode, ScrollbarMotion, ScrollbarStyles, ScrollbarTheme, Theme, ThemeAppearance,
+};
 
 use crate::model::ThemeMode;
 
@@ -34,11 +36,6 @@ pub const MOTION_GENTLE: Duration = Duration::from_millis(250);
 pub fn ease_out(t: f32) -> f32 {
     let inv = 1.0 - t.clamp(0.0, 1.0);
     1.0 - inv * inv * inv
-}
-
-/// Smooth sine ease-in-out for repeating pulses.
-pub fn ease_in_out(t: f32) -> f32 {
-    0.5 - 0.5 * (std::f32::consts::PI * t.clamp(0.0, 1.0)).cos()
 }
 
 pub fn c(hex: u32) -> Hsla {
@@ -569,6 +566,28 @@ pub fn sync_base_theme(cx: &mut App, pal: &Palette) {
     theme.tokens.radius.sm = gpui::px(RADIUS_SM);
     theme.tokens.radius.md = gpui::px(RADIUS_MD);
     theme.tokens.radius.lg = gpui::px(RADIUS_LG);
+    let thumb_hover_bg = pal.text_secondary;
+    let thumb_bg = pal.text_tertiary.opacity(0.7);
+    let styles = ScrollbarStyles::default()
+        .track(|t| t.bg(gpui::transparent_black()).width(gpui::px(8.0)))
+        .thumb(move |t| {
+            t.bg(thumb_bg)
+                .width(gpui::px(4.0))
+                .inset(gpui::px(0.0))
+                .radius(gpui::px(2.0))
+        })
+        .thumb_hover(move |t| {
+            t.bg(thumb_hover_bg)
+                .width(gpui::px(6.0))
+                .inset(gpui::px(0.0))
+                .radius(gpui::px(3.0))
+        })
+        .thumb_active(move |t| {
+            t.bg(thumb_hover_bg)
+                .width(gpui::px(6.0))
+                .inset(gpui::px(0.0))
+                .radius(gpui::px(3.0))
+        });
     // Dynamic scrollbars: fade out after idle, grow the thumb while hovered.
     theme.scrollbar = ScrollbarTheme::new()
         .with_mode(ScrollbarMode::Scrolling)
@@ -578,5 +597,6 @@ pub fn sync_base_theme(cx: &mut App, pal: &Palette) {
                 .with_enter(Duration::from_millis(120))
                 .with_exit(Duration::from_millis(220))
                 .with_expand(Duration::from_millis(160)),
-        );
+        )
+        .with_styles(styles);
 }

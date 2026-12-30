@@ -7,8 +7,8 @@ use super::{Note, UpnpCheckKind};
 use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::tokens;
 use crate::components::{
-    action_row, card_row, dropdown, footer_bar, input_field, scroll_area, section, setting_row,
-    spinner, textarea_field, toggle,
+    PageScroll, action_row, card_row, dropdown, footer_bar, input_field, scroll_area, section,
+    setting_row, spinner, textarea_field, toggle,
 };
 use crate::events::BgMsg;
 use crate::i18n::t;
@@ -143,6 +143,8 @@ impl App {
             window,
             cx,
         );
+        let scroll_key = format!("ssettings_scroll_{}", server.id);
+        let page_scroll = PageScroll::new(&scroll_key, &cx.entity());
 
         // ---------- Footer ----------
         let weak_save = weak.clone();
@@ -194,10 +196,10 @@ impl App {
             rows_all.push(
                 div()
                     .w_full()
-                    .mb(px(tokens::SPACE_4))
-                    .px(px(14.0))
-                    .py(px(10.0))
-                    .rounded(px(tokens::RADIUS_LG))
+                    .mb(px(tokens::SPACE_3))
+                    .px(px(tokens::SPACE_3))
+                    .py(px(tokens::SPACE_2))
+                    .rounded(px(tokens::RADIUS_MD))
                     .bg(pal.warning_soft())
                     .text_size(px(tokens::CAPTION_SIZE))
                     .text_color(pal.warning)
@@ -459,11 +461,13 @@ impl App {
                             .text_color(pal.text_tertiary)
                             .child(t(lang, "ssettings_jvm_args_desc")),
                     )
-                    .child(
-                        div()
-                            .mt(px(4.0))
-                            .child(textarea_field(&jvm_state, &pal, window, cx)),
-                    ),
+                    .child(div().mt(px(4.0)).child(textarea_field(
+                        &jvm_state,
+                        Some(page_scroll),
+                        &pal,
+                        window,
+                        cx,
+                    ))),
                 !java_rows.is_empty(),
             )
             .into_any_element(),
@@ -573,7 +577,6 @@ impl App {
         let content = div()
             .w_full()
             .px(px(tokens::PAGE_PADDING_X))
-            .pt(px(tokens::SPACE_1))
             .pb(px(tokens::SPACE_3))
             .flex()
             .flex_col()
@@ -584,14 +587,9 @@ impl App {
             .flex()
             .flex_col()
             .child(
-                scroll_area(
-                    format!("ssettings_scroll_{}", server.id),
-                    &pal,
-                    cx.entity(),
-                    content,
-                )
-                .flex_1()
-                .min_h(px(0.0)),
+                scroll_area(scroll_key, &pal, cx.entity(), content)
+                    .flex_1()
+                    .min_h(px(0.0)),
             )
             .child(footer)
     }
