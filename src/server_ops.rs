@@ -253,7 +253,13 @@ pub fn rename_server(
 }
 
 pub fn open_folder(path: &str) -> std::io::Result<()> {
-    std::process::Command::new(crate::process::system_tool("explorer.exe"))
+    // explorer.exe lives in the Windows root, unlike System32 tools such as taskkill.
+    let explorer = std::env::var_os("SystemRoot")
+        .or_else(|| std::env::var_os("WINDIR"))
+        .map(|root| PathBuf::from(root).join("explorer.exe"))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+    std::process::Command::new(explorer)
         .arg(path)
         .spawn()
         .map(|_| ())
