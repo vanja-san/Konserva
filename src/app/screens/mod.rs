@@ -144,10 +144,11 @@ impl App {
                 self.tr("ok"),
                 None,
                 ButtonVariant::Primary,
-                ButtonSize::Sm,
+                ButtonSize::Md,
                 &pal,
                 true,
             )
+            .min_w(px(72.0))
             .on_click(move |_, _, cx| {
                 let _ = weak_ok.update(cx, |app, cx| {
                     app.launch_error = None;
@@ -701,11 +702,11 @@ impl App {
                 div()
                     .w_full()
                     .px(px(tokens::SPACE_5))
-                    .pt(px(tokens::SPACE_3))
-                    .pb(px(tokens::SPACE_5))
+                    .py(px(tokens::SPACE_3))
                     .border_t_1()
                     .border_color(pal.divider)
                     .flex()
+                    .items_center()
                     .justify_end()
                     .child(confirm),
             );
