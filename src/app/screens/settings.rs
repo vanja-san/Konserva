@@ -555,8 +555,10 @@ impl App {
         // ================= Console =================
         let weak_auto = weak.clone();
         let weak_wrap = weak.clone();
+        let weak_copy = weak.clone();
         let auto_scroll = self.config.console_auto_scroll;
         let word_wrap = self.config.console_word_wrap;
+        let copy_button = self.config.console_copy_button;
         let console_rows = vec![
             setting_row(
                 &pal,
@@ -588,6 +590,25 @@ impl App {
                     move |next, _, _, cx| {
                         let _ = weak_wrap.update(cx, |app, cx| {
                             app.config.console_word_wrap = next;
+                            app.save_and_note(cx, "console");
+                            cx.notify();
+                        });
+                    },
+                ),
+                true,
+            )
+            .into_any_element(),
+            setting_row(
+                &pal,
+                t(lang, "settings_console_copy_button"),
+                t(lang, "settings_console_copy_button_desc"),
+                toggle(
+                    "settings_copy_button",
+                    copy_button,
+                    &pal,
+                    move |next, _, _, cx| {
+                        let _ = weak_copy.update(cx, |app, cx| {
+                            app.config.console_copy_button = next;
                             app.save_and_note(cx, "console");
                             cx.notify();
                         });

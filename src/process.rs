@@ -293,14 +293,14 @@ impl ProcessManager {
         lang: Lang,
         tx: &UnboundedSender<BgMsg>,
         notify: &crate::notify::Notify,
-    ) -> Result<(), String> {
+    ) -> Result<(), Vec<String>> {
         let (console, manual_stop) = {
             let rt = self
                 .runtimes
                 .entry(server.id.clone())
                 .or_insert_with(ServerRuntime::new);
             if rt.is_active() {
-                return Err(t(lang, "err_already_running").to_string());
+                return Err(vec![t(lang, "err_already_running").to_string()]);
             }
             rt.status = ServerStatus::Starting;
             rt.players = 0;
@@ -340,14 +340,17 @@ impl ProcessManager {
                 }
                 Ok(())
             }
-            Err(msg) => {
+            Err(issues) => {
+                for msg in &issues {
+                    console.push(LineKind::Error, format!("[ERROR] {msg}"));
+                }
                 if let Some(rt) = self.runtimes.get_mut(&server.id) {
                     rt.status = ServerStatus::Error;
                     rt.ready = false;
                     rt.pid = None;
                     rt.stdin = None;
                 }
-                Err(msg)
+                Err(issues)
             }
         }
     }
@@ -563,38 +566,40 @@ impl ShutdownToken {
     }
 }
 
-fn launch(
+struct PreparedLaunch {
+    dir: PathBuf,
+    java_path: PathBuf,
+    display_name: String,
+    major: u32,
+    args: Vec<String>,
+}
+
+fn prepare_launch(
     server: &Server,
     config: &AppConfig,
     lang: Lang,
     console: &ConsoleBuffer,
-    tx: &UnboundedSender<BgMsg>,
-    notify: &crate::notify::Notify,
-) -> Result<(u32, Arc<Mutex<ChildStdin>>), String> {
+) -> Result<PreparedLaunch, Vec<String>> {
     let dir = PathBuf::from(&server.path);
-    let fail = |msg: String| -> String {
-        console.push(LineKind::Error, format!("[ERROR] {msg}"));
-        msg
-    };
-
     if !dir.is_dir() {
-        return Err(fail(t(lang, "err_server_folder_missing").to_string()));
+        return Err(vec![t(lang, "err_server_folder_missing").to_string()]);
     }
+    let mut issues: Vec<String> = Vec::new();
 
     match check_eula(&dir) {
         Ok(()) => console.push(LineKind::Info, t(lang, "log_eula_accepted")),
-        Err(key) => return Err(fail(t(lang, key).to_string())),
+        Err(key) => issues.push(t(lang, key).to_string()),
     }
 
     let launch_type = launch::detect_launch_type(&dir);
     let jar = launch::find_launch_jar(&dir);
-    if jar.is_none()
+    let jar_required = jar.is_none()
         && !matches!(
             launch_type,
             ServerLaunchType::Forge | ServerLaunchType::NeoForge
-        )
-    {
-        return Err(fail(t(lang, "err_jar_not_found").to_string()));
+        );
+    if jar_required {
+        issues.push(t(lang, "err_jar_not_found").to_string());
     }
     if let Some(j) = &jar {
         let name = j
@@ -612,67 +617,115 @@ fn launch(
 
     let required = java::required_java_major(&server.mc_version);
     let (java_path, display_name) = select_java(server, config, required, lang, console);
-    let Some((version, major)) = java::detect_java_version(&java_path) else {
-        console.push(LineKind::Error, format!("[ERROR] {}", java_path.display()));
-        return Err(fail(t(lang, "err_java_not_found").to_string()));
-    };
-
-    if major < required {
-        let msg = t_fmt(
-            lang,
-            "err_java_version_mismatch",
-            &[
-                &required.to_string(),
-                &server.mc_version,
-                &major.to_string(),
-                &version,
-            ],
-        );
-        console.push(
-            LineKind::Error,
-            t_fmt(
-                lang,
-                "log_java_info",
-                &[&display_name, &version, &required.to_string()],
-            ),
-        );
-        return Err(fail(msg));
+    let mut major = None;
+    match java::detect_java_version(&java_path) {
+        Some((version, found)) => {
+            if found < required {
+                console.push(
+                    LineKind::Error,
+                    t_fmt(
+                        lang,
+                        "log_java_info",
+                        &[&display_name, &version, &required.to_string()],
+                    ),
+                );
+                issues.push(t_fmt(
+                    lang,
+                    "err_java_version_mismatch",
+                    &[
+                        &required.to_string(),
+                        &server.mc_version,
+                        &found.to_string(),
+                        &version,
+                    ],
+                ));
+            } else {
+                console.push(
+                    LineKind::Info,
+                    t_fmt(
+                        lang,
+                        "log_java_info",
+                        &[&display_name, &version, &required.to_string()],
+                    ),
+                );
+                if found == 8
+                    && matches!(
+                        launch_type,
+                        ServerLaunchType::Forge | ServerLaunchType::NeoForge
+                    )
+                {
+                    let update = version
+                        .split('_')
+                        .nth(1)
+                        .and_then(|s| s.parse::<u32>().ok())
+                        .unwrap_or(0);
+                    if update >= 400 {
+                        console.push(
+                            LineKind::Info,
+                            format!("[WARN] {}", t(lang, "log_java8_warning")),
+                        );
+                    }
+                }
+                major = Some(found);
+            }
+        }
+        None => issues.push(format!(
+            "{}: {}",
+            t(lang, "err_java_not_found"),
+            java_path.display()
+        )),
     }
 
-    console.push(
-        LineKind::Info,
-        t_fmt(
-            lang,
-            "log_java_info",
-            &[&display_name, &version, &required.to_string()],
-        ),
-    );
-    if major == 8
-        && matches!(
-            launch_type,
-            ServerLaunchType::Forge | ServerLaunchType::NeoForge
-        )
-    {
-        let update = version
-            .split('_')
-            .nth(1)
-            .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(0);
-        if update >= 400 {
-            console.push(
-                LineKind::Info,
-                format!("[WARN] {}", t(lang, "log_java8_warning")),
-            );
+    let mut args = None;
+    if !jar_required {
+        let major_for_args = major.unwrap_or(required);
+        match build_args(server, &dir, launch_type, jar.as_deref(), major_for_args) {
+            Ok(built) => args = Some(built),
+            Err(key) => {
+                let msg = t(lang, key).to_string();
+                if !issues.contains(&msg) {
+                    issues.push(msg);
+                }
+            }
         }
     }
 
-    let args = build_args(server, &dir, launch_type, jar.as_deref(), major)
-        .map_err(|key| fail(t(lang, key).to_string()))?;
+    if !issues.is_empty() {
+        return Err(issues);
+    }
+
+    let major = major.expect("java major is present when no issues were found");
+    let args = args.expect("launch arguments are built when no issues were found");
     console.push(
         LineKind::Info,
         t_fmt(lang, "log_java_args", &[&args.join(" ")]),
     );
     console.push(LineKind::Info, t(lang, "log_launching"));
+
+    Ok(PreparedLaunch {
+        dir,
+        java_path,
+        display_name,
+        major,
+        args,
+    })
+}
+
+fn launch(
+    server: &Server,
+    config: &AppConfig,
+    lang: Lang,
+    console: &ConsoleBuffer,
+    tx: &UnboundedSender<BgMsg>,
+    notify: &crate::notify::Notify,
+) -> Result<(u32, Arc<Mutex<ChildStdin>>), Vec<String>> {
+    let PreparedLaunch {
+        dir,
+        java_path,
+        display_name,
+        major,
+        args,
+    } = prepare_launch(server, config, lang, console)?;
 
     let props = dir.join("server.properties");
     if !props.exists() {
@@ -696,13 +749,13 @@ fn launch(
         } else {
             format!("{}: {e}", t(lang, "err_process_launch"))
         };
-        fail(msg)
+        vec![msg]
     })?;
 
     let pid = child.id();
     let Some(stdin) = child.stdin.take() else {
         kill_tree(Some(pid));
-        return Err(fail(t(lang, "err_process_launch").to_string()));
+        return Err(vec![t(lang, "err_process_launch").to_string()]);
     };
     let stdin = Arc::new(Mutex::new(stdin));
     let stdout = child.stdout.take();
@@ -723,7 +776,6 @@ fn launch(
             pipe: out,
             is_stderr: false,
             id: server.id.clone(),
-            server_name: server.name.clone(),
             pid,
             console: console.clone(),
             tx: tx.clone(),
@@ -739,7 +791,6 @@ fn launch(
             pipe: err,
             is_stderr: true,
             id: server.id.clone(),
-            server_name: server.name.clone(),
             pid,
             console: console.clone(),
             tx: tx.clone(),
@@ -752,7 +803,6 @@ fn launch(
     }
 
     let exit_id = server.id.clone();
-    let exit_name = server.name.clone();
     let exit_tx = tx.clone();
     let notify_exit = notify.clone();
     std::thread::spawn(move || {
@@ -760,10 +810,6 @@ fn launch(
         // Give the pipe readers a moment to flush the last output lines.
         std::thread::sleep(Duration::from_millis(200));
         let code = status.ok().and_then(|s| s.code());
-        log::info(
-            "server",
-            format!("[{exit_name}] process {pid} exited with code {code:?}"),
-        );
         let error_lines = if code != Some(0) {
             errors
                 .lock()
@@ -1074,7 +1120,6 @@ struct ReaderArgs<R: Read + Send + 'static> {
     pipe: R,
     is_stderr: bool,
     id: String,
-    server_name: String,
     pid: u32,
     console: ConsoleBuffer,
     tx: UnboundedSender<BgMsg>,
@@ -1090,7 +1135,6 @@ fn spawn_reader<R: Read + Send + 'static>(args: ReaderArgs<R>) {
         pipe,
         is_stderr,
         id,
-        server_name,
         pid,
         console,
         tx,
@@ -1113,7 +1157,6 @@ fn spawn_reader<R: Read + Send + 'static>(args: ReaderArgs<R>) {
             if line.is_empty() {
                 continue;
             }
-            log::info("server", format!("[{server_name}] {line}"));
             let kind = if is_stderr {
                 LineKind::Error
             } else {

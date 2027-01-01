@@ -209,6 +209,7 @@ pub struct AppConfig {
     pub download_source: DownloadSource,
     pub console_auto_scroll: bool,
     pub console_word_wrap: bool,
+    pub console_copy_button: bool,
     pub recent_servers: Vec<String>,
 }
 
@@ -227,6 +228,7 @@ impl Default for AppConfig {
             download_source: DownloadSource::VanillaApi,
             console_auto_scroll: true,
             console_word_wrap: false,
+            console_copy_button: true,
             recent_servers: Vec::new(),
         }
     }
@@ -483,6 +485,7 @@ mod tests {
         assert_eq!(cfg.default_ram_max, 4096);
         assert_eq!(cfg.default_java_path, "java");
         assert!(cfg.console_auto_scroll);
+        assert!(cfg.console_copy_button);
     }
 
     #[test]

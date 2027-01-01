@@ -15,10 +15,12 @@ pub use settings::SettingsUi;
 use gpui::{AnimationExt as _, AnyElement, Context, IntoElement, Window, div, prelude::*, px};
 
 use crate::components::button::{ButtonSize, ButtonVariant, button};
+use crate::components::tokens;
 use crate::i18n::{Lang, t, t_fmt};
+use crate::icons::{self, Icon};
 use crate::server_ops;
 
-use super::{App, Screen, ToastKind};
+use super::{App, LaunchError, Screen, ToastKind};
 
 pub use crate::events::UpnpCheckKind;
 
@@ -127,6 +129,26 @@ impl App {
     pub(crate) fn modals_layer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pal = self.palette;
         let lang = self.lang;
+        if let Some(error) = self.launch_error.clone() {
+            let weak_ok = cx.entity().downgrade();
+            let ok = button(
+                "launch_error_ok",
+                self.tr("ok"),
+                None,
+                ButtonVariant::Primary,
+                ButtonSize::Md,
+                &pal,
+                true,
+            )
+            .w_full()
+            .on_click(move |_, _, cx| {
+                let _ = weak_ok.update(cx, |app, cx| {
+                    app.launch_error = None;
+                    cx.notify();
+                });
+            });
+            return Some(self.error_dialog_layer(&error, ok.into_any_element(), lang));
+        }
         if self.update_confirm {
             let required = self.update_available.as_ref().is_some_and(|u| u.required);
             let weak_confirm = cx.entity().downgrade();
@@ -564,6 +586,125 @@ impl App {
             .child(
                 card.with_animation(
                     crate::components::eid(format!("dialog:{title}")),
+                    gpui::Animation::new(crate::theme::MOTION_GENTLE)
+                        .with_easing(crate::theme::ease_out),
+                    |el, delta| el.opacity(delta),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// Dialog listing every problem that prevented the server from starting.
+    fn error_dialog_layer(
+        &self,
+        error: &LaunchError,
+        confirm: AnyElement,
+        lang: Lang,
+    ) -> AnyElement {
+        let pal = self.palette;
+        let edge = pal.edge();
+        let max_lines = 10;
+        let mut list = div()
+            .mt(px(tokens::SPACE_3))
+            .flex()
+            .flex_col()
+            .gap(px(tokens::SPACE_2));
+        for issue in error.issues.iter().take(max_lines) {
+            list = list.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(tokens::SPACE_2))
+                    .child(
+                        div()
+                            .flex_none()
+                            .mt(px(6.0))
+                            .size(px(5.0))
+                            .rounded(px(2.5))
+                            .bg(pal.danger),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(tokens::BODY_SIZE))
+                            .line_height(px(18.0))
+                            .text_color(pal.text)
+                            .child(issue.clone()),
+                    ),
+            );
+        }
+        if error.issues.len() > max_lines {
+            list = list.child(
+                div()
+                    .text_size(px(tokens::CAPTION_SIZE))
+                    .text_color(pal.text_tertiary)
+                    .child(t_fmt(
+                        lang,
+                        "launch_error_more",
+                        &[&(error.issues.len() - max_lines).to_string()],
+                    )),
+            );
+        }
+        let card = div()
+            .w(px(tokens::DIALOG_WIDTH))
+            .flex()
+            .flex_col()
+            .rounded(px(tokens::RADIUS_LG))
+            .bg(pal.popup_bg)
+            .border_1()
+            .border_color(edge)
+            .shadow_lg()
+            .child(
+                div()
+                    .px(px(tokens::SPACE_5))
+                    .pt(px(tokens::SPACE_5))
+                    .pb(px(tokens::SPACE_5))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(tokens::SPACE_2))
+                            .child(icons::icon(Icon::Warning, 18.0, pal.danger, 1.8))
+                            .child(
+                                div()
+                                    .text_size(px(tokens::DISPLAY_SIZE))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(pal.text)
+                                    .child(error.title.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .mt(px(tokens::SPACE_2))
+                            .text_size(px(tokens::SUBHEADING_SIZE))
+                            .line_height(px(18.0))
+                            .text_color(pal.text_secondary)
+                            .child(error.message.clone()),
+                    )
+                    .child(list),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .px(px(tokens::SPACE_5))
+                    .pb(px(tokens::SPACE_5))
+                    .flex()
+                    .child(div().flex_1().flex_col().child(confirm)),
+            );
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(pal.overlay)
+            .child(
+                card.with_animation(
+                    crate::components::eid("dialog:launch_error"),
                     gpui::Animation::new(crate::theme::MOTION_GENTLE)
                         .with_easing(crate::theme::ease_out),
                     |el, delta| el.opacity(delta),

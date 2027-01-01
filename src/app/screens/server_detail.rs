@@ -309,6 +309,7 @@ impl App {
         let weak = cx.entity().downgrade();
         let wrap = self.config.console_word_wrap;
         let auto_scroll = self.config.console_auto_scroll;
+        let copy_enabled = self.config.console_copy_button;
 
         let lines = self.processes.lines(server_id);
         let revision = self.processes.console_version(server_id);
@@ -376,7 +377,9 @@ impl App {
         };
 
         let bottom_gap = if active { 0.0 } else { tokens::SPACE_3 };
-        let console = div()
+        let mut console = div()
+            .id(crate::components::eid(format!("console_panel:{server_id}")))
+            .group("console")
             .flex_1()
             .min_h(px(0.0))
             .mx(px(tokens::PAGE_PADDING_X))
@@ -389,6 +392,44 @@ impl App {
             .border_1()
             .border_color(pal.border)
             .child(output);
+        if copy_enabled && !lines.is_empty() {
+            let weak_copy = weak.clone();
+            let copy_text = lines
+                .iter()
+                .map(|line| line.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let copy_btn = button(
+                "console_copy",
+                "",
+                Some(Icon::Copy),
+                ButtonVariant::Icon,
+                ButtonSize::Md,
+                &pal,
+                true,
+            )
+            .tooltip(tooltip(t(lang, "copy_console"), &pal))
+            .on_click(move |_, _, cx| {
+                let text = copy_text.clone();
+                let _ = weak_copy.update(cx, |app, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    app.push_toast(cx, ToastKind::Success, t(app.lang, "console_copied"));
+                });
+            });
+            console = console.child(
+                div()
+                    .absolute()
+                    .top(px(10.0))
+                    .right(px(14.0))
+                    .opacity(0.0)
+                    .group_hover("console", |s| s.opacity(1.0))
+                    .rounded(px(tokens::RADIUS_MD))
+                    .bg(pal.popup_bg)
+                    .border_1()
+                    .border_color(pal.border)
+                    .child(copy_btn),
+            );
+        }
 
         let mut column = div().size_full().flex().flex_col().child(console);
 

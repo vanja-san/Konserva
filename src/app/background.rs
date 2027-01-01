@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui::Context;
 
 use super::screens::Note;
-use super::{App, ToastKind, UpnpCmd};
+use super::{App, LaunchError, ToastKind, UpnpCmd};
 use crate::events::BgMsg;
 use crate::i18n::{t, t_fmt};
 use crate::process::LineKind;
@@ -300,6 +300,7 @@ impl App {
         code: Option<i32>,
         error_lines: &[String],
     ) {
+        let was_running = self.processes.status(id) == crate::model::ServerStatus::Running;
         let Some((manual, had_error)) =
             self.processes
                 .handle_exited(id, pid, code, error_lines, self.lang)
@@ -310,11 +311,27 @@ impl App {
             return;
         }
         if !had_error && self.processes.status(id) == crate::model::ServerStatus::Error {
-            let msg = error_lines
-                .first()
-                .cloned()
-                .unwrap_or_else(|| t(self.lang, "log_server_crashed").to_string());
-            self.push_toast(cx, ToastKind::Error, msg);
+            let name = self
+                .servers
+                .iter()
+                .find(|s| s.id == id)
+                .map(|s| s.name.clone())
+                .unwrap_or_default();
+            let mut issues = error_lines.to_vec();
+            if issues.is_empty() {
+                issues.push(t(self.lang, "log_server_crashed").to_string());
+            }
+            let (title_key, message_key) = if was_running {
+                ("server_crashed_title", "server_crashed_message")
+            } else {
+                ("launch_error_title", "launch_error_message")
+            };
+            self.launch_error = Some(LaunchError {
+                title: t(self.lang, title_key).to_string(),
+                message: t_fmt(self.lang, message_key, &[&name]),
+                issues,
+            });
+            cx.notify();
         }
         let Some(server) = self.servers.iter().find(|s| s.id == id).cloned() else {
             return;
@@ -359,7 +376,14 @@ impl App {
                 }
                 cx.notify();
             }
-            Err(msg) => self.push_toast(cx, ToastKind::Error, msg),
+            Err(issues) => {
+                self.launch_error = Some(LaunchError {
+                    title: t(self.lang, "launch_error_title").to_string(),
+                    message: t_fmt(self.lang, "launch_error_message", &[&server.name]),
+                    issues,
+                });
+                cx.notify();
+            }
         }
     }
 

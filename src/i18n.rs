@@ -108,6 +108,11 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "send" => ("Send", "Отправить"),
         "clear" => ("Clear", "Очистить"),
         "command_placeholder" => ("Enter a command...", "Введите команду..."),
+        "copy_console" => ("Copy console", "Скопировать консоль"),
+        "console_copied" => (
+            "Console copied to clipboard",
+            "Консоль скопирована в буфер обмена",
+        ),
 
         // Toasts / dialogs
         "ok" => ("OK", "ОК"),
@@ -116,6 +121,20 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "success" => ("Success", "Успешно"),
         "info" => ("Info", "Информация"),
         "warning" => ("Warning", "Предупреждение"),
+        "launch_error_title" => ("Server failed to start", "Сервер не запустился"),
+        "launch_error_message" => (
+            "The following problems prevent server \"{}\" from starting:",
+            "Запуску сервера \"{}\" мешают следующие проблемы:",
+        ),
+        "server_crashed_title" => (
+            "Server stopped with an error",
+            "Сервер завершился с ошибкой",
+        ),
+        "server_crashed_message" => (
+            "The server \"{}\" reported the following errors:",
+            "Сервер \"{}\" сообщил о следующих ошибках:",
+        ),
+        "launch_error_more" => ("...and {} more in the console", "...и ещё {} в консоли"),
 
         // Server actions / dialogs
         "delete_server_title" => ("Delete Server", "Удалить сервер"),
@@ -950,6 +969,11 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
         "settings_console_wordwrap_desc" => (
             "Wrap long console lines",
             "Переносить длинные строки консоли",
+        ),
+        "settings_console_copy_button" => ("Copy Button", "Кнопка копирования"),
+        "settings_console_copy_button_desc" => (
+            "Show a floating copy button when hovering the console",
+            "Показывать плавающую кнопку копирования при наведении на консоль",
         ),
 
         "settings_download" => ("Downloads", "Скачивание"),

@@ -57,6 +57,14 @@ pub struct Toast {
     pub created: f64,
 }
 
+/// Launch or startup failure shown as a modal listing every detected problem.
+#[derive(Debug, Clone)]
+pub struct LaunchError {
+    pub title: String,
+    pub message: String,
+    pub issues: Vec<String>,
+}
+
 pub struct ServerContextMenu {
     pub server_id: String,
     pub x: f32,
@@ -89,6 +97,8 @@ pub struct App {
     pub exiting: bool,
     /// Update confirmation dialog is open.
     pub update_confirm: bool,
+    /// Server launch failure dialog with all detected startup problems.
+    pub launch_error: Option<LaunchError>,
     /// Server id awaiting delete confirmation.
     pub pending_delete: Option<String>,
     /// Server list context menu anchored at the right-click position.
@@ -286,6 +296,7 @@ impl App {
             processes: ProcessManager::new(),
             exiting: false,
             update_confirm: false,
+            launch_error: None,
             pending_delete: None,
             server_context_menu: None,
             pending_mod_delete: None,
