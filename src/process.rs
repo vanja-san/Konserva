@@ -115,11 +115,12 @@ pub enum LaunchIssue {
 }
 
 impl LaunchIssue {
-    /// Localized console lines without the `[ERROR]` prefix.
-    pub fn console_lines(&self, lang: Lang) -> Vec<String> {
+    /// Extra console lines without the `[ERROR]` prefix.
+    pub fn console_lines(&self) -> Vec<String> {
         match self {
+            // The raw Fabric loader block already reaches the console.
+            Self::ModConflict(_) => Vec::new(),
             Self::Text(text) => vec![text.clone()],
-            Self::ModConflict(report) => report.console_lines(lang),
         }
     }
 }
@@ -218,46 +219,6 @@ impl ModConflictReport {
             "mod_replace_with",
             &[&constraint_text(lang, constraint)],
         ))
-    }
-
-    pub fn console_lines(&self, lang: Lang) -> Vec<String> {
-        let mut out = vec![t_fmt(
-            lang,
-            "mods_incompatible_count",
-            &[&self.mods.len().to_string()],
-        )];
-        for m in &self.mods {
-            let mut head = format!("  • {}", m.name);
-            if !m.id.is_empty() {
-                head.push_str(&format!(" ({})", m.id));
-            }
-            if !m.version.is_empty() {
-                head.push_str(&format!(" {}", m.version));
-            }
-            out.push(head);
-            if let Some(req) = &m.requirement {
-                out.push(format!("      {}", self.requirement_text(req, lang)));
-            }
-            if let Some(line) = self.replacement_text(m, lang) {
-                out.push(format!("      {line}"));
-            }
-            if !m.compatible_with.is_empty() {
-                let items: Vec<String> = m
-                    .compatible_with
-                    .iter()
-                    .map(|c| self.compatibility_text(c, lang))
-                    .collect();
-                out.push(format!(
-                    "      {} {}",
-                    t(lang, "mod_replace_compatible"),
-                    items.join(", ")
-                ));
-            }
-            if let Some(suggestion) = &m.suggestion {
-                out.push(format!("      {suggestion}"));
-            }
-        }
-        out
     }
 }
 
@@ -994,7 +955,7 @@ impl ProcessManager {
                 ),
             );
             for issue in error_lines {
-                for line in issue.console_lines(lang) {
+                for line in issue.console_lines() {
                     rt.console.push(LineKind::Error, format!("[ERROR] {line}"));
                 }
             }
