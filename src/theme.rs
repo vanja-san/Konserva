@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use gpui::{App, Hsla, Window, WindowBackgroundAppearance, rgb};
+use gpui::{App, Hsla, rgb};
 use gpui_base::{
     ScrollbarMode, ScrollbarMotion, ScrollbarStyles, ScrollbarTheme, Theme, ThemeAppearance,
 };
@@ -231,19 +231,13 @@ impl Palette {
             0x1A as f32 / 255.0
         })
     }
-
-    /// Kept as a hook for the Windows 11 backdrop: both themes stay opaque and
-    /// matte so the wallpaper never shifts the tonal palette.
-    pub fn with_mica(self) -> Self {
-        self
-    }
 }
 
 fn hsla(hex: u32, alpha: f32) -> Hsla {
     Hsla::from(rgb(hex)).opacity(alpha)
 }
 
-pub fn palette_for(mode: ThemeMode, mica: bool) -> Palette {
+pub fn palette_for(mode: ThemeMode) -> Palette {
     let mut pal = match mode {
         ThemeMode::Dark => Palette::dark(),
         ThemeMode::Light => Palette::light(),
@@ -258,7 +252,7 @@ pub fn palette_for(mode: ThemeMode, mica: bool) -> Palette {
     if let Some(accent) = system_accent_rgb() {
         pal.apply_accent(accent);
     }
-    if mica { pal.with_mica() } else { pal }
+    pal
 }
 
 /// Reads the current Windows accent color. Windows 11 26H2 does not keep
@@ -407,46 +401,6 @@ pub fn windows_build() -> Option<u32> {
     {
         None
     }
-}
-
-/// True when the DWM SystemBackdrop API (Windows 11 22H2, build 22621+) exists.
-pub fn mica_supported() -> bool {
-    windows_build().is_some_and(|build| build >= 22621)
-}
-
-/// Tells DWM whether the window frame and backdrop use the dark variant.
-pub fn set_dwm_dark(window: &Window, dark: bool) {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Graphics::Dwm::{
-            DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
-        };
-        let hwnd = crate::pickers::hwnd(window);
-        if hwnd.is_null() {
-            return;
-        }
-        let value: i32 = if dark { 1 } else { 0 };
-        unsafe {
-            DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
-                &value as *const i32 as *const std::ffi::c_void,
-                std::mem::size_of::<i32>() as u32,
-            );
-        }
-    }
-    let _ = (window, dark);
-}
-
-/// Enables the Windows 11 Mica backdrop on the window. Returns false when the
-/// system does not support it; the caller then keeps the opaque palette.
-pub fn enable_mica(window: &Window, dark: bool) -> bool {
-    if !mica_supported() {
-        return false;
-    }
-    window.set_background_appearance(WindowBackgroundAppearance::MicaBackdrop);
-    set_dwm_dark(window, dark);
-    true
 }
 
 /// Reads the Windows `AppsUseLightTheme` preference (0 means dark).

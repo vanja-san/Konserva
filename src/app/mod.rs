@@ -81,8 +81,6 @@ pub struct App {
     pub sort_idx: usize,
     pub filter_idx: usize,
     pub create_form: CreateForm,
-    /// Windows 11 Mica backdrop is active (translucent surfaces).
-    pub mica: bool,
     /// Create-server dialog shown over the server list.
     pub show_create: bool,
     /// Active tab on the server detail page (0 console, 1 addons, 2 settings, 3 properties).
@@ -125,7 +123,6 @@ pub struct App {
     pub(super) restored_at: f64,
     applied_dark: Option<bool>,
     applied_accent: Option<(u8, u8, u8)>,
-    applied_dwm_dark: Option<bool>,
     pub(super) icon_applied: bool,
     pub(super) tray_key: Option<(usize, usize, Lang, crate::model::MinimizeToTrayMode)>,
     system: Option<System>,
@@ -160,11 +157,7 @@ impl App {
         let config = store::load_config();
         let servers = store::load_servers();
         let lang = Lang::resolve(config.language);
-        let mut palette = theme::palette_for(config.theme, false);
-        let mica = theme::enable_mica(window, palette.is_dark);
-        if mica {
-            palette = theme::palette_for(config.theme, true);
-        }
+        let palette = theme::palette_for(config.theme);
         theme::sync_base_theme(cx, &palette);
 
         let system = System::new().ok();
@@ -285,7 +278,6 @@ impl App {
             sort_idx: 0,
             filter_idx: 0,
             create_form,
-            mica,
             show_create: false,
             detail_tab: 0,
             console_input: String::new(),
@@ -317,7 +309,6 @@ impl App {
             restored_at: 0.0,
             applied_dark: Some(palette.is_dark),
             applied_accent: theme::system_accent_rgb(),
-            applied_dwm_dark: Some(palette.is_dark),
             icon_applied: false,
             tray_key: None,
             system,
@@ -373,7 +364,7 @@ impl App {
     pub(super) fn apply_theme_if_needed(&mut self, cx: &mut Context<Self>) {
         let desired = self.config.theme;
         let accent = theme::system_accent_rgb();
-        let palette = theme::palette_for(desired, self.mica);
+        let palette = theme::palette_for(desired);
         let is_dark = palette.is_dark;
         // Compare resolved darkness and the system accent so System theme and
         // the Windows accent color follow changes at runtime.
@@ -382,7 +373,6 @@ impl App {
             self.palette = palette;
             self.applied_dark = Some(is_dark);
             self.applied_accent = accent;
-            self.applied_dwm_dark = None;
             cx.notify();
         }
     }
@@ -827,10 +817,6 @@ impl Render for App {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.flush_input_sync(window, cx);
         self.apply_theme_if_needed(cx);
-        if self.mica && self.applied_dwm_dark != Some(self.palette.is_dark) {
-            theme::set_dwm_dark(window, self.palette.is_dark);
-            self.applied_dwm_dark = Some(self.palette.is_dark);
-        }
         if let Some(key) = self.pending_enter.take() {
             self.on_input_enter(&key, window, cx);
         }
