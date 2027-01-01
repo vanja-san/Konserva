@@ -14,7 +14,6 @@ pub use settings::SettingsUi;
 
 use gpui::{AnimationExt as _, AnyElement, Context, IntoElement, Window, div, prelude::*, px};
 
-use crate::components::badge::{BadgeTone, badge};
 use crate::components::button::{ButtonSize, ButtonVariant, button};
 use crate::components::scroll_area;
 use crate::components::tokens;
@@ -814,16 +813,13 @@ fn mod_conflict_section(report: &ModConflictReport, lang: Lang, pal: &Palette) -
                 .text_color(pal.text)
                 .child(m.name.clone()),
         );
-        if !m.id.is_empty() {
+        if !m.version.is_empty() {
             header = header.child(
                 div()
                     .text_size(px(tokens::CAPTION_SIZE))
                     .text_color(pal.text_tertiary)
-                    .child(m.id.clone()),
+                    .child(m.version.clone()),
             );
-        }
-        if !m.version.is_empty() {
-            header = header.child(badge(m.version.clone(), BadgeTone::Neutral, pal));
         }
         let mut card = div()
             .flex()
