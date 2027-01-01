@@ -144,11 +144,10 @@ impl App {
                 self.tr("ok"),
                 None,
                 ButtonVariant::Primary,
-                ButtonSize::Md,
+                ButtonSize::Sm,
                 &pal,
                 true,
             )
-            .w_full()
             .on_click(move |_, _, cx| {
                 let _ = weak_ok.update(cx, |app, cx| {
                     app.launch_error = None;
@@ -665,7 +664,7 @@ impl App {
             );
         let body = div()
             .px(px(tokens::SPACE_5))
-            .pb(px(tokens::SPACE_2))
+            .pb(px(tokens::SPACE_4))
             .flex()
             .flex_col()
             .child(
@@ -702,9 +701,13 @@ impl App {
                 div()
                     .w_full()
                     .px(px(tokens::SPACE_5))
+                    .pt(px(tokens::SPACE_3))
                     .pb(px(tokens::SPACE_5))
+                    .border_t_1()
+                    .border_color(pal.divider)
                     .flex()
-                    .child(div().flex_1().flex_col().child(confirm)),
+                    .justify_end()
+                    .child(confirm),
             );
         div()
             .absolute()
@@ -796,7 +799,7 @@ fn text_issue_row(text: &str, pal: &Palette) -> gpui::Div {
 }
 
 fn mod_conflict_section(report: &ModConflictReport, lang: Lang, pal: &Palette) -> gpui::Div {
-    let mut cards = div().flex().flex_col().gap(px(tokens::SPACE_2));
+    let mut cards = div().flex().flex_col().gap(px(6.0));
     for m in &report.mods {
         let mut header = div()
             .flex()
@@ -824,8 +827,9 @@ fn mod_conflict_section(report: &ModConflictReport, lang: Lang, pal: &Palette) -
         let mut card = div()
             .flex()
             .flex_col()
-            .gap(px(tokens::SPACE_1))
-            .p(px(tokens::SPACE_3))
+            .gap(px(2.0))
+            .px(px(tokens::SPACE_2))
+            .py(px(6.0))
             .rounded(px(tokens::RADIUS_MD))
             .bg(pal.control)
             .border_1()
@@ -835,7 +839,7 @@ fn mod_conflict_section(report: &ModConflictReport, lang: Lang, pal: &Palette) -
             card = card.child(
                 div()
                     .text_size(px(tokens::CAPTION_SIZE))
-                    .line_height(px(17.0))
+                    .line_height(px(16.0))
                     .text_color(pal.text_secondary)
                     .child(report.requirement_text(req, lang)),
             );
@@ -844,7 +848,7 @@ fn mod_conflict_section(report: &ModConflictReport, lang: Lang, pal: &Palette) -
             card = card.child(
                 div()
                     .text_size(px(tokens::CAPTION_SIZE))
-                    .line_height(px(17.0))
+                    .line_height(px(16.0))
                     .text_color(pal.text_secondary)
                     .child(line),
             );
@@ -853,36 +857,35 @@ fn mod_conflict_section(report: &ModConflictReport, lang: Lang, pal: &Palette) -
             card = card.child(
                 div()
                     .text_size(px(tokens::CAPTION_SIZE))
-                    .line_height(px(17.0))
+                    .line_height(px(16.0))
                     .text_color(pal.text_secondary)
                     .child(suggestion.clone()),
             );
         }
         if !m.compatible_with.is_empty() {
-            let mut chips = div().flex().flex_wrap().gap(px(tokens::SPACE_1));
-            for target in &m.compatible_with {
-                chips = chips.child(badge(
-                    report.compatibility_text(target, lang),
-                    BadgeTone::Neutral,
-                    pal,
-                ));
-            }
-            card = card
-                .child(
-                    div()
-                        .mt(px(tokens::SPACE_1))
-                        .text_size(px(tokens::CAPTION_SIZE))
-                        .text_color(pal.text_tertiary)
-                        .child(t(lang, "mod_replace_compatible")),
-                )
-                .child(chips);
+            let targets: Vec<String> = m
+                .compatible_with
+                .iter()
+                .map(|target| report.compatibility_text(target, lang))
+                .collect();
+            card = card.child(
+                div()
+                    .text_size(px(tokens::CAPTION_SIZE))
+                    .line_height(px(16.0))
+                    .text_color(pal.text_secondary)
+                    .child(format!(
+                        "{} {}",
+                        t(lang, "mod_replace_compatible"),
+                        targets.join(", ")
+                    )),
+            );
         }
         cards = cards.child(card);
     }
     div()
         .flex()
         .flex_col()
-        .gap(px(tokens::SPACE_2))
+        .gap(px(6.0))
         .child(
             div()
                 .text_size(px(tokens::SUBHEADING_SIZE))
