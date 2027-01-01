@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use gpui::{App, Hsla, Rgba, Window, WindowBackgroundAppearance, rgb};
+use gpui::{App, Hsla, Window, WindowBackgroundAppearance, rgb};
 use gpui_base::{
     ScrollbarMode, ScrollbarMotion, ScrollbarStyles, ScrollbarTheme, Theme, ThemeAppearance,
 };
@@ -78,8 +78,6 @@ pub struct Palette {
     pub input_bg_hover: Hsla,
     /// Fill of standard (secondary) buttons at rest.
     pub control: Hsla,
-    /// Selected segment fill on top of `control` track.
-    pub control_selected: Hsla,
     pub hover: Hsla,
     pub pressed: Hsla,
     pub selected: Hsla,
@@ -91,21 +89,22 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// Konserva dark: deep neutral layers with Windows default blue as the
-    /// fallback accent (the real accent comes from the system, see `apply_accent`).
+    /// Konserva dark: matte graphite layers close to black, kept in one tonal
+    /// family. Windows default blue is the fallback accent (the real accent
+    /// comes from the system, see `apply_accent`).
     pub fn dark() -> Self {
         Self {
             is_dark: true,
-            bg: c(0x181818),
-            title_bar: c(0x181818),
-            card: c(0x232323),
-            card_hover: c(0x2C2C2C),
-            border: white(34.0 / 255.0),
-            border_strong: white(70.0 / 255.0),
-            divider: white(18.0 / 255.0),
-            text: c(0xFFFFFF),
-            text_secondary: white(200.0 / 255.0),
-            text_tertiary: white(140.0 / 255.0),
+            bg: c(0x0B0B0C),
+            title_bar: c(0x0B0B0C),
+            card: c(0x151517),
+            card_hover: c(0x1C1C1F),
+            border: white(26.0 / 255.0),
+            border_strong: white(56.0 / 255.0),
+            divider: white(13.0 / 255.0),
+            text: c(0xF2F2F2),
+            text_secondary: white(192.0 / 255.0),
+            text_tertiary: white(128.0 / 255.0),
             accent: c(0x60CDFF),
             accent_hover: c(0x99EBFF),
             accent_pressed: c(0x42B8E8),
@@ -115,36 +114,36 @@ impl Palette {
             danger_fill_hover: c(0xD13A2D),
             success: c(0x6CCB5F),
             warning: c(0xF5C451),
-            input_bg: c(0x2C2C2C),
-            input_bg_hover: c(0x343434),
-            control: white(16.0 / 255.0),
-            control_selected: c(0x3D3D3D),
-            hover: white(24.0 / 255.0),
-            pressed: white(14.0 / 255.0),
+            input_bg: c(0x1A1A1D),
+            input_bg_hover: c(0x212125),
+            control: white(14.0 / 255.0),
+            hover: white(20.0 / 255.0),
+            pressed: white(11.0 / 255.0),
             selected: hsla(0x60CDFF, 30.0 / 255.0),
-            console_bg: c(0x141414),
-            console_text: c(0xCCCCCC),
-            popup_bg: c(0x242424),
-            overlay: black(150.0 / 255.0),
-            status_gray: white(110.0 / 255.0),
+            console_bg: c(0x101012),
+            console_text: c(0xD4D4D6),
+            popup_bg: c(0x151517),
+            overlay: black(185.0 / 255.0),
+            status_gray: white(104.0 / 255.0),
         }
     }
 
-    /// Konserva light: soft neutral backdrop, white cards with Windows default
-    /// blue as the fallback accent (the real accent comes from the system).
+    /// Konserva light: soft matte off-white backdrop with pure white panels,
+    /// kept in one clean neutral family. Windows default blue is the fallback
+    /// accent (the real accent comes from the system, see `apply_accent`).
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            bg: c(0xF2F3F3),
-            title_bar: c(0xF2F3F3),
+            bg: c(0xF5F5F6),
+            title_bar: c(0xF5F5F6),
             card: c(0xFFFFFF),
-            card_hover: c(0xF7F9F8),
-            border: black(50.0 / 255.0),
-            border_strong: black(100.0 / 255.0),
-            divider: black(18.0 / 255.0),
-            text: c(0x1A1A1A),
-            text_secondary: black(176.0 / 255.0),
-            text_tertiary: black(138.0 / 255.0),
+            card_hover: c(0xF7F7F8),
+            border: black(36.0 / 255.0),
+            border_strong: black(78.0 / 255.0),
+            divider: black(15.0 / 255.0),
+            text: c(0x141416),
+            text_secondary: black(170.0 / 255.0),
+            text_tertiary: black(125.0 / 255.0),
             accent: c(0x005FB8),
             accent_hover: c(0x1A6FC0),
             accent_pressed: c(0x004A91),
@@ -155,17 +154,16 @@ impl Palette {
             success: c(0x0F7B0F),
             warning: c(0x9D5D00),
             input_bg: c(0xFFFFFF),
-            input_bg_hover: c(0xF6F8F7),
-            control: black(13.0 / 255.0),
-            control_selected: c(0xFFFFFF),
-            hover: black(15.0 / 255.0),
-            pressed: black(9.0 / 255.0),
+            input_bg_hover: c(0xF7F7F8),
+            control: black(10.0 / 255.0),
+            hover: black(12.0 / 255.0),
+            pressed: black(8.0 / 255.0),
             selected: hsla(0x005FB8, 22.0 / 255.0),
             console_bg: c(0xFFFFFF),
-            console_text: c(0x333333),
+            console_text: c(0x2E2E32),
             popup_bg: c(0xFFFFFF),
-            overlay: black(96.0 / 255.0),
-            status_gray: black(130.0 / 255.0),
+            overlay: black(110.0 / 255.0),
+            status_gray: black(115.0 / 255.0),
         }
     }
 
@@ -174,7 +172,7 @@ impl Palette {
     /// active theme, and `on_accent` picks black or white for the best contrast.
     pub fn apply_accent(&mut self, source: (u8, u8, u8)) {
         let backdrop = if self.is_dark {
-            (0x23, 0x23, 0x23)
+            (0x15, 0x15, 0x17)
         } else {
             (255, 255, 255)
         };
@@ -234,44 +232,9 @@ impl Palette {
         })
     }
 
-    /// Surfaces for the Windows 11 Mica backdrop: the window background, title
-    /// bar and status bar let the material show through. Panels above it are
-    /// mostly neutral glass with only a light touch of the accent hue, so they
-    /// sit on the Mica color without turning the whole window colorful.
-    pub fn with_mica(mut self) -> Self {
-        self.bg = gpui::transparent_black();
-        self.title_bar = gpui::transparent_black();
-        if self.is_dark {
-            self.card = glass((255, 255, 255), self.accent, 0.35, 0.10);
-            self.card_hover = glass((255, 255, 255), self.accent, 0.35, 0.16);
-            self.border = glass((255, 255, 255), self.accent, 0.45, 0.17);
-            self.border_strong = glass((255, 255, 255), self.accent, 0.50, 0.36);
-            self.divider = white(16.0 / 255.0);
-            self.input_bg = black(52.0 / 255.0);
-            self.input_bg_hover = glass((255, 255, 255), self.accent, 0.12, 0.035);
-            self.control = glass((255, 255, 255), self.accent, 0.35, 0.08);
-            self.control_selected = glass((255, 255, 255), self.accent, 0.35, 0.17);
-            self.hover = white(26.0 / 255.0);
-            self.pressed = white(14.0 / 255.0);
-            self.popup_bg = tinted((0x20, 0x20, 0x20), self.accent, 0.03);
-            self.console_bg = black(64.0 / 255.0);
-            self.overlay = black(150.0 / 255.0);
-        } else {
-            self.card = glass((255, 255, 255), self.accent, 0.10, 0.80);
-            self.card_hover = glass((255, 255, 255), self.accent, 0.10, 0.93);
-            self.border = glass((0, 0, 0), self.accent, 0.35, 0.16);
-            self.border_strong = glass((0, 0, 0), self.accent, 0.40, 0.40);
-            self.divider = black(16.0 / 255.0);
-            self.input_bg = white(184.0 / 255.0);
-            self.input_bg_hover = white(235.0 / 255.0);
-            self.control = glass((0, 0, 0), self.accent, 0.30, 0.07);
-            self.control_selected = white(240.0 / 255.0);
-            self.hover = black(15.0 / 255.0);
-            self.pressed = black(9.0 / 255.0);
-            self.popup_bg = tinted((0xF5, 0xF4, 0xF3), self.accent, 0.025);
-            self.console_bg = self.card;
-            self.overlay = black(80.0 / 255.0);
-        }
+    /// Kept as a hook for the Windows 11 backdrop: both themes stay opaque and
+    /// matte so the wallpaper never shifts the tonal palette.
+    pub fn with_mica(self) -> Self {
         self
     }
 }
@@ -384,23 +347,6 @@ fn rgb_hsla(rgb: (u8, u8, u8)) -> Hsla {
 fn mix(a: (u8, u8, u8), b: (u8, u8, u8), t: f32) -> (u8, u8, u8) {
     let mix_one = |x: u8, y: u8| -> u8 { (x as f32 + (y as f32 - x as f32) * t).round() as u8 };
     (mix_one(a.0, b.0), mix_one(a.1, b.1), mix_one(a.2, b.2))
-}
-
-/// Opaque color: `base` (sRGB bytes) blended toward the hue of `tint`.
-fn tinted(base: (u8, u8, u8), tint: Hsla, t: f32) -> Hsla {
-    rgb_hsla(mix(base, tint_rgb(tint), t))
-}
-
-/// Translucent glass over Mica: `base` pulled part of the way toward the
-/// accent hue (so the tint stays light), then drawn at `alpha`.
-fn glass(base: (u8, u8, u8), tint: Hsla, tint_amount: f32, alpha: f32) -> Hsla {
-    rgb_hsla(mix(base, tint_rgb(tint), tint_amount)).opacity(alpha)
-}
-
-fn tint_rgb(tint: Hsla) -> (u8, u8, u8) {
-    let rgba = Rgba::from(tint);
-    let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    (to_u8(rgba.r), to_u8(rgba.g), to_u8(rgba.b))
 }
 
 fn channel_linear(value: u8) -> f32 {

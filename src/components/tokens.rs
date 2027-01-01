@@ -4,8 +4,9 @@
 
 use crate::theme;
 
-// ---------- Spacing (4 px grid) ----------
+// ---------- Spacing (4 px grid, plus a 6 px dense step) ----------
 pub const SPACE_1: f32 = 4.0;
+pub const SPACE_1_5: f32 = 6.0;
 pub const SPACE_2: f32 = 8.0;
 pub const SPACE_3: f32 = 12.0;
 pub const SPACE_4: f32 = 16.0;
@@ -42,6 +43,8 @@ pub const POPUP_PADDING: f32 = 4.0;
 pub const POPUP_ITEM_PADDING_X: f32 = CONTROL_PADDING_X - POPUP_PADDING - 1.0;
 pub const POPUP_ITEM_HEIGHT: f32 = 26.0;
 pub const DIALOG_WIDTH: f32 = 340.0;
+pub const DIALOG_WIDTH_WIDE: f32 = 460.0;
+pub const DIALOG_SCREEN_MARGIN: f32 = 16.0;
 
 // ---------- Typography scale (font sizes in px) ----------
 pub const DISPLAY_SIZE: f32 = 19.0;
@@ -52,3 +55,10 @@ pub const BODY_SIZE: f32 = 13.0;
 pub const CAPTION_SIZE: f32 = 12.0;
 pub const OVERLINE_SIZE: f32 = 11.0;
 pub const BADGE_SIZE: f32 = 11.0;
+
+// ---------- Line heights (px, paired with the sizes above) ----------
+pub const LINE_DISPLAY: f32 = 24.0;
+pub const LINE_TITLE: f32 = 22.0;
+pub const LINE_HEADING: f32 = 20.0;
+pub const LINE_BODY: f32 = 18.0;
+pub const LINE_CAPTION: f32 = 16.0;

@@ -1181,7 +1181,7 @@ impl App {
                     .pt(px(tokens::SPACE_1))
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(tokens::ACTION_GAP))
                     .child(spinner("mods_status", 14.0, &pal))
                     .child(
                         div()
@@ -1412,7 +1412,7 @@ impl App {
                         .group("mod-card")
                         .w_full()
                         .h(px(tokens::LIST_ITEM_HEIGHT))
-                        .mb(px(6.0))
+                        .mb(px(tokens::SPACE_1_5))
                         .px(px(tokens::LIST_PADDING_X))
                         .flex()
                         .items_center()

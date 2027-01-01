@@ -32,6 +32,7 @@ pub fn empty_state(
                 .gap(px(tokens::TITLE_DESC_GAP))
                 .child(
                     div()
+                        .line_height(px(tokens::LINE_BODY))
                         .text_size(px(tokens::SUBHEADING_SIZE))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(pal.text_secondary)
@@ -40,6 +41,7 @@ pub fn empty_state(
                 .when(!hint.is_empty(), |d| {
                     d.child(
                         div()
+                            .line_height(px(tokens::LINE_CAPTION))
                             .text_size(px(tokens::CAPTION_SIZE))
                             .text_color(pal.text_tertiary)
                             .child(hint),

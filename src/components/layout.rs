@@ -10,7 +10,7 @@ use crate::theme::Palette;
 pub fn group_title(pal: &Palette, title: impl Into<SharedString>) -> Div {
     div()
         .min_w(px(0.0))
-        .line_height(px(20.0))
+        .line_height(px(tokens::LINE_HEADING))
         .text_size(px(tokens::HEADING_SIZE))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(pal.text)
@@ -44,7 +44,7 @@ pub fn section_with_status(
         heading = heading.child(
             div()
                 .flex_none()
-                .line_height(px(16.0))
+                .line_height(px(tokens::LINE_CAPTION))
                 .text_size(px(tokens::CAPTION_SIZE))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color)
@@ -91,7 +91,7 @@ pub fn setting_row(
                 .gap(px(tokens::TITLE_DESC_GAP))
                 .child(
                     div()
-                        .line_height(px(18.0))
+                        .line_height(px(tokens::LINE_BODY))
                         .text_size(px(tokens::BODY_SIZE))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.text)
@@ -100,7 +100,7 @@ pub fn setting_row(
                 .when(!desc.is_empty(), |col| {
                     col.child(
                         div()
-                            .line_height(px(16.0))
+                            .line_height(px(tokens::LINE_CAPTION))
                             .text_size(px(tokens::CAPTION_SIZE))
                             .text_color(pal.text_tertiary)
                             .child(desc),

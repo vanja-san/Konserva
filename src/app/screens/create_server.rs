@@ -916,6 +916,7 @@ impl App {
             .pb(px(tokens::SPACE_2))
             .child(
                 div()
+                    .line_height(px(tokens::LINE_DISPLAY))
                     .text_size(px(tokens::DISPLAY_SIZE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal.text)
@@ -923,7 +924,9 @@ impl App {
             );
 
         let edge = pal.edge();
-        let max_h = (f32::from(window.viewport_size().height) - 32.0).max(320.0);
+        let viewport = window.viewport_size();
+        let max_h = (f32::from(viewport.height) - 2.0 * tokens::DIALOG_SCREEN_MARGIN).max(320.0);
+        let max_w = (f32::from(viewport.width) - 2.0 * tokens::DIALOG_SCREEN_MARGIN).max(240.0);
         Some(
             div()
                 .absolute()
@@ -935,7 +938,7 @@ impl App {
                 .bg(pal.overlay)
                 .child(
                     div()
-                        .w(px(450.0))
+                        .w(px(tokens::DIALOG_WIDTH_WIDE.min(max_w)))
                         .max_h(px(max_h))
                         .flex()
                         .flex_col()

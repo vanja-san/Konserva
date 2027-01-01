@@ -169,7 +169,6 @@ impl App {
                 &pal,
                 true,
             )
-            .w_full()
             .on_click(move |_, _, cx| {
                 let _ = weak_confirm.update(cx, |app, cx| {
                     app.update_confirm = false;
@@ -189,7 +188,6 @@ impl App {
                         &pal,
                         true,
                     )
-                    .w_full()
                     .on_click(move |_, _, cx| {
                         let _ = weak_cancel.update(cx, |app, cx| {
                             app.update_confirm = false;
@@ -205,6 +203,8 @@ impl App {
                 ("update_confirm_title", "update_confirm_message")
             };
             return Some(self.dialog_layer(
+                window,
+                cx,
                 t(lang, title_key),
                 t(lang, message_key),
                 confirm.into_any_element(),
@@ -223,7 +223,6 @@ impl App {
                 &pal,
                 true,
             )
-            .w_full()
             .on_click(move |_, _, cx| {
                 let _ = weak_confirm.update(cx, |app, cx| {
                     let mut ok = true;
@@ -263,7 +262,6 @@ impl App {
                 &pal,
                 true,
             )
-            .w_full()
             .on_click(move |_, _, cx| {
                 let _ = weak_cancel.update(cx, |app, cx| {
                     app.server_settings_ui.confirm_clear_backups = false;
@@ -271,6 +269,8 @@ impl App {
                 });
             });
             return Some(self.dialog_layer(
+                window,
+                cx,
                 t(lang, "mod_backup_clear_title"),
                 t(lang, "mod_backup_clear_confirm"),
                 confirm.into_any_element(),
@@ -297,7 +297,6 @@ impl App {
                 &pal,
                 true,
             )
-            .w_full()
             .on_click(move |_, _, cx| {
                 let id = id.clone();
                 let _ = weak_confirm.update(cx, |app, cx| {
@@ -325,7 +324,6 @@ impl App {
                 &pal,
                 true,
             )
-            .w_full()
             .on_click(move |_, _, cx| {
                 let _ = weak_cancel.update(cx, |app, cx| {
                     app.settings_ui.pending_java_delete = None;
@@ -333,6 +331,8 @@ impl App {
                 });
             });
             return Some(self.dialog_layer(
+                window,
+                cx,
                 self.tr("settings_java_delete_title"),
                 &message,
                 confirm.into_any_element(),
@@ -352,7 +352,6 @@ impl App {
                 &pal,
                 true,
             )
-            .w_full()
             .on_click(move |_, _, cx| {
                 let sid = sid.clone();
                 let _ = weak_confirm.update(cx, |app, cx| {
@@ -372,7 +371,6 @@ impl App {
                 &pal,
                 true,
             )
-            .w_full()
             .on_click(move |_, _, cx| {
                 let _ = weak_cancel.update(cx, |app, cx| {
                     app.properties.pending_reload = None;
@@ -380,6 +378,8 @@ impl App {
                 });
             });
             return Some(self.dialog_layer(
+                window,
+                cx,
                 t(lang, "prop_discard_title"),
                 t(lang, "prop_discard_message"),
                 confirm.into_any_element(),
@@ -398,7 +398,6 @@ impl App {
                 &pal,
                 true,
             )
-            .w_full()
             .on_click(move |_, _, cx| {
                 let _ = weak_confirm.update(cx, |app, cx| app.confirm_mods_update(cx));
             });
@@ -411,7 +410,6 @@ impl App {
                 &pal,
                 true,
             )
-            .w_full()
             .on_click(move |_, _, cx| {
                 let _ = weak_cancel.update(cx, |app, cx| {
                     app.pending_mod_update = None;
@@ -419,6 +417,8 @@ impl App {
                 });
             });
             return Some(self.dialog_layer(
+                window,
+                cx,
                 t(lang, "mods_update_confirm_title"),
                 t(lang, "mods_update_confirm_message"),
                 confirm.into_any_element(),
@@ -445,7 +445,6 @@ impl App {
                 &pal,
                 true,
             )
-            .w_full()
             .on_click(move |_, window, cx| {
                 let _ = weak_confirm.update(cx, |app, cx| app.confirm_delete_server(window, cx));
             });
@@ -458,7 +457,6 @@ impl App {
                 &pal,
                 true,
             )
-            .w_full()
             .on_click(move |_, _, cx| {
                 let _ = weak_cancel.update(cx, |app, cx| {
                     app.pending_delete = None;
@@ -466,6 +464,8 @@ impl App {
                 });
             });
             return Some(self.dialog_layer(
+                window,
+                cx,
                 self.tr("delete_server_title"),
                 &message,
                 danger_confirm.into_any_element(),
@@ -498,7 +498,6 @@ impl App {
                 &pal,
                 true,
             )
-            .w_full()
             .on_click(move |_, window, cx| {
                 let _ = weak_confirm.update(cx, |app, cx| app.confirm_delete_mod(window, cx));
             });
@@ -511,7 +510,6 @@ impl App {
                 &pal,
                 true,
             )
-            .w_full()
             .on_click(move |_, _, cx| {
                 let _ = weak_cancel.update(cx, |app, cx| {
                     app.pending_mod_delete = None;
@@ -519,6 +517,8 @@ impl App {
                 });
             });
             return Some(self.dialog_layer(
+                window,
+                cx,
                 t(lang, title_key),
                 &message,
                 confirm.into_any_element(),
@@ -528,59 +528,71 @@ impl App {
         None
     }
 
-    /// WinUI 3 ContentDialog-like surface: dimmed backdrop, elevated solid
-    /// card, 20 px title, readable body and two equal full-width commands.
-    fn dialog_layer(
+    /// Shared dialog frame: dimmed backdrop, elevated card, scrolling body and
+    /// a footer separated by a hairline with right-aligned actions.
+    #[allow(clippy::too_many_arguments)]
+    fn dialog_surface(
         &self,
+        window: &Window,
+        cx: &mut Context<Self>,
         title: &str,
-        message: &str,
-        confirm: AnyElement,
-        cancel: Option<AnyElement>,
+        icon: Option<Icon>,
+        body: AnyElement,
+        actions: AnyElement,
+        width: f32,
+        animation_id: gpui::ElementId,
     ) -> AnyElement {
         let pal = self.palette;
         let edge = pal.edge();
+        let viewport = window.viewport_size();
+        let max_width = (f32::from(viewport.width) - 2.0 * tokens::DIALOG_SCREEN_MARGIN).max(240.0);
+        let max_h = (f32::from(viewport.height) - 2.0 * tokens::DIALOG_SCREEN_MARGIN).max(320.0);
+        let mut header = div()
+            .px(px(tokens::SPACE_5))
+            .pt(px(tokens::SPACE_5))
+            .pb(px(tokens::SPACE_2))
+            .flex()
+            .items_center()
+            .gap(px(tokens::SPACE_2));
+        if let Some(icon) = icon {
+            header = header.child(icons::icon(icon, 18.0, pal.danger, 1.8));
+        }
+        header = header.child(
+            div()
+                .line_height(px(tokens::LINE_DISPLAY))
+                .text_size(px(tokens::DISPLAY_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(title.to_string()),
+        );
         let card = div()
-            .w(px(crate::components::tokens::DIALOG_WIDTH))
+            .w(px(width.min(max_width)))
+            .max_h(px(max_h))
             .flex()
             .flex_col()
-            .rounded(px(crate::components::tokens::RADIUS_LG))
+            .rounded(px(tokens::RADIUS_LG))
             .bg(pal.popup_bg)
             .border_1()
             .border_color(edge)
             .shadow_lg()
+            .child(header)
             .child(
-                div()
-                    .px(px(crate::components::tokens::SPACE_5))
-                    .pt(px(crate::components::tokens::SPACE_5))
-                    .pb(px(crate::components::tokens::SPACE_5))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(px(crate::components::tokens::DISPLAY_SIZE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(pal.text)
-                            .child(title.to_string()),
-                    )
-                    .child(
-                        div()
-                            .mt(px(crate::components::tokens::SPACE_2))
-                            .text_size(px(crate::components::tokens::SUBHEADING_SIZE))
-                            .text_color(pal.text_secondary)
-                            .child(message.to_string()),
-                    ),
+                scroll_area("dialog_scroll", &pal, cx.entity(), body)
+                    .flex_1()
+                    .min_h(px(0.0)),
             )
             .child(
                 div()
                     .w_full()
-                    .px(px(crate::components::tokens::SPACE_5))
-                    .pb(px(crate::components::tokens::SPACE_5))
+                    .px(px(tokens::SPACE_5))
+                    .py(px(tokens::SPACE_3))
+                    .border_t_1()
+                    .border_color(pal.divider)
                     .flex()
-                    .gap(px(crate::components::tokens::SPACE_2))
-                    .when_some(cancel, |row, cancel| {
-                        row.child(div().flex_1().flex_col().child(cancel))
-                    })
-                    .child(div().flex_1().flex_col().child(confirm)),
+                    .items_center()
+                    .justify_end()
+                    .gap(px(tokens::SPACE_2))
+                    .child(actions),
             );
         div()
             .absolute()
@@ -592,13 +604,54 @@ impl App {
             .bg(pal.overlay)
             .child(
                 card.with_animation(
-                    crate::components::eid(format!("dialog:{title}")),
+                    animation_id,
                     gpui::Animation::new(crate::theme::MOTION_GENTLE)
                         .with_easing(crate::theme::ease_out),
                     |el, delta| el.opacity(delta),
                 ),
             )
             .into_any_element()
+    }
+
+    /// Confirmation dialog with a message and compact footer buttons.
+    fn dialog_layer(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        title: &str,
+        message: &str,
+        confirm: AnyElement,
+        cancel: Option<AnyElement>,
+    ) -> AnyElement {
+        let pal = self.palette;
+        let body = div()
+            .px(px(tokens::SPACE_5))
+            .pb(px(tokens::SPACE_4))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .line_height(px(tokens::LINE_BODY))
+                    .text_size(px(tokens::SUBHEADING_SIZE))
+                    .text_color(pal.text_secondary)
+                    .child(message.to_string()),
+            );
+        let actions = div()
+            .flex()
+            .items_center()
+            .gap(px(tokens::SPACE_2))
+            .when_some(cancel, |row, cancel| row.child(cancel))
+            .child(confirm);
+        self.dialog_surface(
+            window,
+            cx,
+            title,
+            None,
+            body.into_any_element(),
+            actions.into_any_element(),
+            tokens::DIALOG_WIDTH,
+            crate::components::eid(format!("dialog:{title}")),
+        )
     }
 
     /// Dialog listing every problem that prevented the server from starting.
@@ -611,7 +664,6 @@ impl App {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let pal = self.palette;
-        let edge = pal.edge();
         let has_mods = error
             .issues
             .iter()
@@ -642,26 +694,12 @@ impl App {
         if hidden > 0 {
             list = list.child(
                 div()
+                    .line_height(px(tokens::LINE_CAPTION))
                     .text_size(px(tokens::CAPTION_SIZE))
                     .text_color(pal.text_tertiary)
                     .child(t_fmt(lang, "launch_error_more", &[&hidden.to_string()])),
             );
         }
-        let header = div()
-            .px(px(tokens::SPACE_5))
-            .pt(px(tokens::SPACE_5))
-            .pb(px(tokens::SPACE_2))
-            .flex()
-            .items_center()
-            .gap(px(tokens::SPACE_2))
-            .child(icons::icon(Icon::Warning, 18.0, pal.danger, 1.8))
-            .child(
-                div()
-                    .text_size(px(tokens::DISPLAY_SIZE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(pal.text)
-                    .child(error.title.clone()),
-            );
         let body = div()
             .px(px(tokens::SPACE_5))
             .pb(px(tokens::SPACE_4))
@@ -669,63 +707,28 @@ impl App {
             .flex_col()
             .child(
                 div()
+                    .line_height(px(tokens::LINE_BODY))
                     .text_size(px(tokens::SUBHEADING_SIZE))
-                    .line_height(px(18.0))
                     .text_color(pal.text_secondary)
                     .child(error.message.clone()),
             )
             .child(list);
         let width = if has_mods {
-            460.0
+            tokens::DIALOG_WIDTH_WIDE
         } else {
             tokens::DIALOG_WIDTH
         };
-        let max_h = (f32::from(window.viewport_size().height) - 32.0).max(320.0);
-        let card = div()
-            .w(px(width))
-            .max_h(px(max_h))
-            .flex()
-            .flex_col()
-            .rounded(px(tokens::RADIUS_LG))
-            .bg(pal.popup_bg)
-            .border_1()
-            .border_color(edge)
-            .shadow_lg()
-            .child(header)
-            .child(
-                scroll_area("launch_error_scroll", &pal, cx.entity(), body)
-                    .flex_1()
-                    .min_h(px(0.0)),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .px(px(tokens::SPACE_5))
-                    .py(px(tokens::SPACE_3))
-                    .border_t_1()
-                    .border_color(pal.divider)
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .child(confirm),
-            );
-        div()
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(pal.overlay)
-            .child(
-                card.with_animation(
-                    crate::components::eid("dialog:launch_error"),
-                    gpui::Animation::new(crate::theme::MOTION_GENTLE)
-                        .with_easing(crate::theme::ease_out),
-                    |el, delta| el.opacity(delta),
-                ),
-            )
-            .into_any_element()
+        let actions = div().flex().items_center().justify_end().child(confirm);
+        self.dialog_surface(
+            window,
+            cx,
+            &error.title,
+            Some(Icon::Warning),
+            body.into_any_element(),
+            actions.into_any_element(),
+            width,
+            crate::components::eid("dialog:launch_error"),
+        )
     }
 
     fn confirm_delete_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -792,14 +795,14 @@ fn text_issue_row(text: &str, pal: &Palette) -> gpui::Div {
                 .flex_1()
                 .min_w(px(0.0))
                 .text_size(px(tokens::BODY_SIZE))
-                .line_height(px(18.0))
+                .line_height(px(tokens::LINE_BODY))
                 .text_color(pal.text)
                 .child(text.to_string()),
         )
 }
 
 fn mod_conflict_section(report: &ModConflictReport, lang: Lang, pal: &Palette) -> gpui::Div {
-    let mut cards = div().flex().flex_col().gap(px(6.0));
+    let mut cards = div().flex().flex_col().gap(px(tokens::SPACE_1_5));
     for m in &report.mods {
         let mut header = div()
             .flex()
@@ -808,6 +811,7 @@ fn mod_conflict_section(report: &ModConflictReport, lang: Lang, pal: &Palette) -
             .gap(px(tokens::SPACE_2));
         header = header.child(
             div()
+                .line_height(px(tokens::LINE_BODY))
                 .text_size(px(tokens::BODY_SIZE))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(pal.text)
@@ -816,6 +820,7 @@ fn mod_conflict_section(report: &ModConflictReport, lang: Lang, pal: &Palette) -
         if !m.version.is_empty() {
             header = header.child(
                 div()
+                    .line_height(px(tokens::LINE_CAPTION))
                     .text_size(px(tokens::CAPTION_SIZE))
                     .text_color(pal.text_tertiary)
                     .child(m.version.clone()),
@@ -824,9 +829,9 @@ fn mod_conflict_section(report: &ModConflictReport, lang: Lang, pal: &Palette) -
         let mut card = div()
             .flex()
             .flex_col()
-            .gap(px(2.0))
+            .gap(px(tokens::TITLE_DESC_GAP))
             .px(px(tokens::SPACE_2))
-            .py(px(6.0))
+            .py(px(tokens::SPACE_1_5))
             .rounded(px(tokens::RADIUS_MD))
             .bg(pal.control)
             .border_1()
@@ -835,8 +840,8 @@ fn mod_conflict_section(report: &ModConflictReport, lang: Lang, pal: &Palette) -
         if let Some(req) = &m.requirement {
             card = card.child(
                 div()
+                    .line_height(px(tokens::LINE_CAPTION))
                     .text_size(px(tokens::CAPTION_SIZE))
-                    .line_height(px(16.0))
                     .text_color(pal.text_secondary)
                     .child(report.requirement_text(req, lang)),
             );
@@ -844,18 +849,20 @@ fn mod_conflict_section(report: &ModConflictReport, lang: Lang, pal: &Palette) -
         if let Some(line) = report.replacement_text(m, lang) {
             card = card.child(
                 div()
+                    .line_height(px(tokens::LINE_CAPTION))
                     .text_size(px(tokens::CAPTION_SIZE))
-                    .line_height(px(16.0))
-                    .text_color(pal.text_secondary)
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(pal.text)
                     .child(line),
             );
         }
         if let Some(suggestion) = &m.suggestion {
             card = card.child(
                 div()
+                    .line_height(px(tokens::LINE_CAPTION))
                     .text_size(px(tokens::CAPTION_SIZE))
-                    .line_height(px(16.0))
-                    .text_color(pal.text_secondary)
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(pal.text)
                     .child(suggestion.clone()),
             );
         }
@@ -867,8 +874,8 @@ fn mod_conflict_section(report: &ModConflictReport, lang: Lang, pal: &Palette) -
                 .collect();
             card = card.child(
                 div()
+                    .line_height(px(tokens::LINE_CAPTION))
                     .text_size(px(tokens::CAPTION_SIZE))
-                    .line_height(px(16.0))
                     .text_color(pal.text_secondary)
                     .child(format!(
                         "{} {}",
@@ -882,11 +889,12 @@ fn mod_conflict_section(report: &ModConflictReport, lang: Lang, pal: &Palette) -
     div()
         .flex()
         .flex_col()
-        .gap(px(6.0))
+        .gap(px(tokens::SPACE_1_5))
         .child(
             div()
-                .text_size(px(tokens::SUBHEADING_SIZE))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .line_height(px(tokens::LINE_CAPTION))
+                .text_size(px(tokens::CAPTION_SIZE))
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(pal.danger)
                 .child(t_fmt(
                     lang,

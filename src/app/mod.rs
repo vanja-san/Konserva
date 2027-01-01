@@ -771,13 +771,13 @@ impl App {
                     .id(crate::components::eid_n("toast", idx))
                     .flex()
                     .items_center()
-                    .gap(px(7.0))
-                    .px(px(12.0))
-                    .py(px(8.0))
+                    .gap(px(crate::components::tokens::SPACE_2))
+                    .px(px(crate::components::tokens::SPACE_3))
+                    .py(px(crate::components::tokens::SPACE_2))
                     .rounded(px(theme::RADIUS_LG))
                     .bg(pal.popup_bg)
                     .border_1()
-                    .border_color(pal.border_strong)
+                    .border_color(pal.border)
                     .shadow_lg()
                     .occlude()
                     .cursor(gpui::CursorStyle::PointingHand)
@@ -793,6 +793,7 @@ impl App {
                     .child(crate::icons::icon(icon, 16.0, color, 1.8).into_any_element())
                     .child(
                         div()
+                            .line_height(px(crate::components::tokens::LINE_BODY))
                             .text_size(px(crate::components::tokens::BODY_SIZE))
                             .text_color(pal.text)
                             .child(toast.text.clone()),
@@ -814,7 +815,7 @@ impl App {
                         .flex()
                         .flex_col()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(crate::components::tokens::SPACE_2))
                         .children(items),
                 )
                 .into_any_element(),

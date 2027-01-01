@@ -26,7 +26,7 @@ fn meta_separator(pal: &Palette) -> gpui::Div {
 fn meta_label(text: impl Into<gpui::SharedString>, pal: &Palette) -> gpui::Div {
     div()
         .flex_none()
-        .line_height(px(14.0))
+        .line_height(px(tokens::LINE_CAPTION))
         .text_size(px(tokens::CAPTION_SIZE))
         .text_color(pal.text_tertiary)
         .whitespace_nowrap()
@@ -49,7 +49,7 @@ fn status_text(
 ) -> gpui::Div {
     div()
         .flex_none()
-        .line_height(px(16.0))
+        .line_height(px(tokens::LINE_CAPTION))
         .text_size(px(tokens::CAPTION_SIZE))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
@@ -299,7 +299,7 @@ impl App {
                     play_label,
                     Some(play_icon),
                     ButtonVariant::Secondary,
-                    ButtonSize::Sm,
+                    ButtonSize::Md,
                     &pal,
                     true,
                 )
@@ -327,7 +327,7 @@ impl App {
                         .id(eid_n("server-card", idx))
                         .group("server-card")
                         .w_full()
-                        .mb(px(6.0))
+                        .mb(px(tokens::SPACE_1_5))
                         .px(px(tokens::SPACE_3))
                         .py(px(8.0))
                         .flex()
@@ -369,11 +369,11 @@ impl App {
                         .child(
                             div()
                                 .flex_none()
-                                .w(px(22.0))
+                                .w(px(24.0))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .line_height(px(14.0))
+                                .line_height(px(tokens::LINE_CAPTION))
                                 .font_family(theme::FONT_MONO)
                                 .text_size(px(tokens::OVERLINE_SIZE))
                                 .font_weight(FontWeight::MEDIUM)
@@ -399,7 +399,7 @@ impl App {
                                             div()
                                                 .min_w(px(0.0))
                                                 .overflow_hidden()
-                                                .line_height(px(18.0))
+                                                .line_height(px(tokens::LINE_HEADING))
                                                 .text_ellipsis()
                                                 .text_size(px(tokens::HEADING_SIZE))
                                                 .font_weight(FontWeight::SEMIBOLD)
@@ -412,7 +412,7 @@ impl App {
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(6.0))
+                                        .gap(px(tokens::SPACE_1_5))
                                         .min_w(px(0.0))
                                         .overflow_hidden()
                                         .whitespace_nowrap()
@@ -446,7 +446,7 @@ impl App {
                     .flex()
                     .flex_col()
                     .pt(px(tokens::SPACE_3))
-                    .pb(px(10.0))
+                    .pb(px(tokens::SPACE_3))
                     .px(px(tokens::PAGE_PADDING_X))
                     .children(cards),
             )
