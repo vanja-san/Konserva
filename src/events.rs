@@ -39,7 +39,7 @@ pub enum BgMsg {
         id: String,
         pid: u32,
         code: Option<i32>,
-        error_lines: Vec<String>,
+        error_lines: Vec<crate::process::LaunchIssue>,
     },
     AutoRestart {
         id: String,

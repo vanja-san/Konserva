@@ -14,11 +14,15 @@ pub use settings::SettingsUi;
 
 use gpui::{AnimationExt as _, AnyElement, Context, IntoElement, Window, div, prelude::*, px};
 
+use crate::components::badge::{BadgeTone, badge};
 use crate::components::button::{ButtonSize, ButtonVariant, button};
+use crate::components::scroll_area;
 use crate::components::tokens;
 use crate::i18n::{Lang, t, t_fmt};
 use crate::icons::{self, Icon};
+use crate::process::{LaunchIssue, ModConflictReport};
 use crate::server_ops;
+use crate::theme::Palette;
 
 use super::{App, LaunchError, Screen, ToastKind};
 
@@ -126,7 +130,11 @@ impl App {
     }
 
     /// Confirmation dialogs layered over the whole window.
-    pub(crate) fn modals_layer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn modals_layer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let pal = self.palette;
         let lang = self.lang;
         if let Some(error) = self.launch_error.clone() {
@@ -147,7 +155,7 @@ impl App {
                     cx.notify();
                 });
             });
-            return Some(self.error_dialog_layer(&error, ok.into_any_element(), lang));
+            return Some(self.error_dialog_layer(&error, ok.into_any_element(), lang, window, cx));
         }
         if self.update_confirm {
             let required = self.update_available.as_ref().is_some_and(|u| u.required);
@@ -600,54 +608,83 @@ impl App {
         error: &LaunchError,
         confirm: AnyElement,
         lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let pal = self.palette;
         let edge = pal.edge();
+        let has_mods = error
+            .issues
+            .iter()
+            .any(|issue| matches!(issue, LaunchIssue::ModConflict(_)));
         let max_lines = 10;
         let mut list = div()
             .mt(px(tokens::SPACE_3))
             .flex()
             .flex_col()
             .gap(px(tokens::SPACE_2));
-        for issue in error.issues.iter().take(max_lines) {
-            list = list.child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(tokens::SPACE_2))
-                    .child(
-                        div()
-                            .flex_none()
-                            .mt(px(6.0))
-                            .size(px(5.0))
-                            .rounded(px(2.5))
-                            .bg(pal.danger),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .text_size(px(tokens::BODY_SIZE))
-                            .line_height(px(18.0))
-                            .text_color(pal.text)
-                            .child(issue.clone()),
-                    ),
-            );
+        let mut text_shown = 0usize;
+        let mut text_total = 0usize;
+        for issue in &error.issues {
+            match issue {
+                LaunchIssue::Text(text) => {
+                    text_total += 1;
+                    if text_shown < max_lines {
+                        text_shown += 1;
+                        list = list.child(text_issue_row(text, &pal));
+                    }
+                }
+                LaunchIssue::ModConflict(report) => {
+                    list = list.child(mod_conflict_section(report, lang, &pal));
+                }
+            }
         }
-        if error.issues.len() > max_lines {
+        let hidden = text_total.saturating_sub(text_shown);
+        if hidden > 0 {
             list = list.child(
                 div()
                     .text_size(px(tokens::CAPTION_SIZE))
                     .text_color(pal.text_tertiary)
-                    .child(t_fmt(
-                        lang,
-                        "launch_error_more",
-                        &[&(error.issues.len() - max_lines).to_string()],
-                    )),
+                    .child(t_fmt(lang, "launch_error_more", &[&hidden.to_string()])),
             );
         }
+        let header = div()
+            .px(px(tokens::SPACE_5))
+            .pt(px(tokens::SPACE_5))
+            .pb(px(tokens::SPACE_2))
+            .flex()
+            .items_center()
+            .gap(px(tokens::SPACE_2))
+            .child(icons::icon(Icon::Warning, 18.0, pal.danger, 1.8))
+            .child(
+                div()
+                    .text_size(px(tokens::DISPLAY_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(pal.text)
+                    .child(error.title.clone()),
+            );
+        let body = div()
+            .px(px(tokens::SPACE_5))
+            .pb(px(tokens::SPACE_2))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .text_size(px(tokens::SUBHEADING_SIZE))
+                    .line_height(px(18.0))
+                    .text_color(pal.text_secondary)
+                    .child(error.message.clone()),
+            )
+            .child(list);
+        let width = if has_mods {
+            460.0
+        } else {
+            tokens::DIALOG_WIDTH
+        };
+        let max_h = (f32::from(window.viewport_size().height) - 32.0).max(320.0);
         let card = div()
-            .w(px(tokens::DIALOG_WIDTH))
+            .w(px(width))
+            .max_h(px(max_h))
             .flex()
             .flex_col()
             .rounded(px(tokens::RADIUS_LG))
@@ -655,36 +692,11 @@ impl App {
             .border_1()
             .border_color(edge)
             .shadow_lg()
+            .child(header)
             .child(
-                div()
-                    .px(px(tokens::SPACE_5))
-                    .pt(px(tokens::SPACE_5))
-                    .pb(px(tokens::SPACE_5))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(tokens::SPACE_2))
-                            .child(icons::icon(Icon::Warning, 18.0, pal.danger, 1.8))
-                            .child(
-                                div()
-                                    .text_size(px(tokens::DISPLAY_SIZE))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(pal.text)
-                                    .child(error.title.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .mt(px(tokens::SPACE_2))
-                            .text_size(px(tokens::SUBHEADING_SIZE))
-                            .line_height(px(18.0))
-                            .text_color(pal.text_secondary)
-                            .child(error.message.clone()),
-                    )
-                    .child(list),
+                scroll_area("launch_error_scroll", &pal, cx.entity(), body)
+                    .flex_1()
+                    .min_h(px(0.0)),
             )
             .child(
                 div()
@@ -757,4 +769,130 @@ impl App {
         self.pending_delete = None;
         cx.notify();
     }
+}
+
+fn text_issue_row(text: &str, pal: &Palette) -> gpui::Div {
+    div()
+        .flex()
+        .items_start()
+        .gap(px(tokens::SPACE_2))
+        .child(
+            div()
+                .flex_none()
+                .mt(px(6.0))
+                .size(px(5.0))
+                .rounded(px(2.5))
+                .bg(pal.danger),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(px(tokens::BODY_SIZE))
+                .line_height(px(18.0))
+                .text_color(pal.text)
+                .child(text.to_string()),
+        )
+}
+
+fn mod_conflict_section(report: &ModConflictReport, lang: Lang, pal: &Palette) -> gpui::Div {
+    let mut cards = div().flex().flex_col().gap(px(tokens::SPACE_2));
+    for m in &report.mods {
+        let mut header = div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(tokens::SPACE_2));
+        header = header.child(
+            div()
+                .text_size(px(tokens::BODY_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(pal.text)
+                .child(m.name.clone()),
+        );
+        if !m.id.is_empty() {
+            header = header.child(
+                div()
+                    .text_size(px(tokens::CAPTION_SIZE))
+                    .text_color(pal.text_tertiary)
+                    .child(m.id.clone()),
+            );
+        }
+        if !m.version.is_empty() {
+            header = header.child(badge(m.version.clone(), BadgeTone::Neutral, pal));
+        }
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .gap(px(tokens::SPACE_1))
+            .p(px(tokens::SPACE_3))
+            .rounded(px(tokens::RADIUS_MD))
+            .bg(pal.control)
+            .border_1()
+            .border_color(pal.border)
+            .child(header);
+        if let Some(req) = &m.requirement {
+            card = card.child(
+                div()
+                    .text_size(px(tokens::CAPTION_SIZE))
+                    .line_height(px(17.0))
+                    .text_color(pal.text_secondary)
+                    .child(report.requirement_text(req, lang)),
+            );
+        }
+        if let Some(line) = report.replacement_text(m, lang) {
+            card = card.child(
+                div()
+                    .text_size(px(tokens::CAPTION_SIZE))
+                    .line_height(px(17.0))
+                    .text_color(pal.text_secondary)
+                    .child(line),
+            );
+        }
+        if let Some(suggestion) = &m.suggestion {
+            card = card.child(
+                div()
+                    .text_size(px(tokens::CAPTION_SIZE))
+                    .line_height(px(17.0))
+                    .text_color(pal.text_secondary)
+                    .child(suggestion.clone()),
+            );
+        }
+        if !m.compatible_with.is_empty() {
+            let mut chips = div().flex().flex_wrap().gap(px(tokens::SPACE_1));
+            for target in &m.compatible_with {
+                chips = chips.child(badge(
+                    report.compatibility_text(target, lang),
+                    BadgeTone::Neutral,
+                    pal,
+                ));
+            }
+            card = card
+                .child(
+                    div()
+                        .mt(px(tokens::SPACE_1))
+                        .text_size(px(tokens::CAPTION_SIZE))
+                        .text_color(pal.text_tertiary)
+                        .child(t(lang, "mod_replace_compatible")),
+                )
+                .child(chips);
+        }
+        cards = cards.child(card);
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(tokens::SPACE_2))
+        .child(
+            div()
+                .text_size(px(tokens::SUBHEADING_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(pal.danger)
+                .child(t_fmt(
+                    lang,
+                    "mods_incompatible_count",
+                    &[&report.mods.len().to_string()],
+                )),
+        )
+        .child(cards)
 }

@@ -298,7 +298,7 @@ impl App {
         id: &str,
         pid: u32,
         code: Option<i32>,
-        error_lines: &[String],
+        error_lines: &[crate::process::LaunchIssue],
     ) {
         let was_running = self.processes.status(id) == crate::model::ServerStatus::Running;
         let Some((manual, had_error)) =
@@ -319,7 +319,9 @@ impl App {
                 .unwrap_or_default();
             let mut issues = error_lines.to_vec();
             if issues.is_empty() {
-                issues.push(t(self.lang, "log_server_crashed").to_string());
+                issues.push(crate::process::LaunchIssue::Text(
+                    t(self.lang, "log_server_crashed").to_string(),
+                ));
             }
             let (title_key, message_key) = if was_running {
                 ("server_crashed_title", "server_crashed_message")
@@ -380,7 +382,10 @@ impl App {
                 self.launch_error = Some(LaunchError {
                     title: t(self.lang, "launch_error_title").to_string(),
                     message: t_fmt(self.lang, "launch_error_message", &[&server.name]),
-                    issues,
+                    issues: issues
+                        .into_iter()
+                        .map(crate::process::LaunchIssue::Text)
+                        .collect(),
                 });
                 cx.notify();
             }

@@ -107,10 +107,523 @@ impl ErrorCapture {
     }
 }
 
+/// One launch/exit problem shown in the console and error dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaunchIssue {
+    Text(String),
+    ModConflict(ModConflictReport),
+}
+
+impl LaunchIssue {
+    /// Localized console lines without the `[ERROR]` prefix.
+    pub fn console_lines(&self, lang: Lang) -> Vec<String> {
+        match self {
+            Self::Text(text) => vec![text.clone()],
+            Self::ModConflict(report) => report.console_lines(lang),
+        }
+    }
+}
+
+/// Fabric/Quilt mod resolution failure parsed from the loader output.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ModConflictReport {
+    pub mods: Vec<ModConflict>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ModConflict {
+    pub name: String,
+    pub id: String,
+    pub version: String,
+    pub requirement: Option<ModRequirement>,
+    pub replacement: Option<VersionConstraint>,
+    pub compatible_with: Vec<CompatibilityTarget>,
+    pub suggestion: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModRequirement {
+    pub target_name: String,
+    pub target_id: String,
+    pub constraint: VersionConstraint,
+    pub actual: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompatibilityTarget {
+    pub target: String,
+    pub constraint: VersionConstraint,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VersionConstraint {
+    Any,
+    AtLeast(String),
+    Between {
+        min: String,
+        min_inclusive: bool,
+        max: String,
+        max_inclusive: bool,
+    },
+    Series(String),
+    Exact(String),
+    Raw(String),
+}
+
+impl ModConflictReport {
+    /// Display name for a compatibility target, resolving mod ids to titles.
+    pub fn target_name<'a>(&'a self, target: &str, fallback: &'a str) -> &'a str {
+        if target.eq_ignore_ascii_case("minecraft") {
+            return "Minecraft";
+        }
+        self.mods
+            .iter()
+            .find(|m| !m.id.is_empty() && m.id.eq_ignore_ascii_case(target) && !m.name.is_empty())
+            .map(|m| m.name.as_str())
+            .unwrap_or(fallback)
+    }
+
+    pub fn requirement_text(&self, req: &ModRequirement, lang: Lang) -> String {
+        let target = if !req.target_name.is_empty() {
+            self.target_name(&req.target_name, &req.target_name)
+                .to_string()
+        } else {
+            self.target_name(&req.target_id, &req.target_id).to_string()
+        };
+        let constraint = constraint_text(lang, &req.constraint);
+        match &req.actual {
+            Some(actual) if !actual.is_empty() => {
+                t_fmt(lang, "mod_requires_found", &[&target, &constraint, actual])
+            }
+            _ => t_fmt(lang, "mod_requires", &[&target, &constraint]),
+        }
+    }
+
+    pub fn compatibility_text(&self, compatibility: &CompatibilityTarget, lang: Lang) -> String {
+        let label = self.target_name(&compatibility.target, &compatibility.target);
+        let constraint = constraint_text(lang, &compatibility.constraint);
+        match &compatibility.constraint {
+            VersionConstraint::Exact(v) => format!("{label} {v}"),
+            _ => format!("{label} ({constraint})"),
+        }
+    }
+
+    pub fn replacement_text(&self, m: &ModConflict, lang: Lang) -> Option<String> {
+        let constraint = m.replacement.as_ref()?;
+        if matches!(constraint, VersionConstraint::Any) && !m.compatible_with.is_empty() {
+            return None;
+        }
+        Some(t_fmt(
+            lang,
+            "mod_replace_with",
+            &[&constraint_text(lang, constraint)],
+        ))
+    }
+
+    pub fn console_lines(&self, lang: Lang) -> Vec<String> {
+        let mut out = vec![t_fmt(
+            lang,
+            "mods_incompatible_count",
+            &[&self.mods.len().to_string()],
+        )];
+        for m in &self.mods {
+            let mut head = format!("  • {}", m.name);
+            if !m.id.is_empty() {
+                head.push_str(&format!(" ({})", m.id));
+            }
+            if !m.version.is_empty() {
+                head.push_str(&format!(" {}", m.version));
+            }
+            out.push(head);
+            if let Some(req) = &m.requirement {
+                out.push(format!("      {}", self.requirement_text(req, lang)));
+            }
+            if let Some(line) = self.replacement_text(m, lang) {
+                out.push(format!("      {line}"));
+            }
+            if !m.compatible_with.is_empty() {
+                let items: Vec<String> = m
+                    .compatible_with
+                    .iter()
+                    .map(|c| self.compatibility_text(c, lang))
+                    .collect();
+                out.push(format!(
+                    "      {} {}",
+                    t(lang, "mod_replace_compatible"),
+                    items.join(", ")
+                ));
+            }
+            if let Some(suggestion) = &m.suggestion {
+                out.push(format!("      {suggestion}"));
+            }
+        }
+        out
+    }
+}
+
+fn constraint_text(lang: Lang, constraint: &VersionConstraint) -> String {
+    match constraint {
+        VersionConstraint::Any => t(lang, "mod_any_version").to_string(),
+        VersionConstraint::AtLeast(v) => t_fmt(lang, "mod_or_later", &[v]),
+        VersionConstraint::Between {
+            min,
+            min_inclusive,
+            max,
+            max_inclusive,
+        } => {
+            let min_op = if *min_inclusive { ">=" } else { ">" };
+            let max_op = if *max_inclusive { "<=" } else { "<" };
+            format!("{min_op} {min}, {max_op} {max}")
+        }
+        VersionConstraint::Series(v) => t_fmt(lang, "mod_any_series", &[v]),
+        VersionConstraint::Exact(v) => v.clone(),
+        VersionConstraint::Raw(v) => v.clone(),
+    }
+}
+
+fn normalized_key(value: &str) -> String {
+    value.trim().to_lowercase()
+}
+
+fn find_or_push_mod(mods: &mut Vec<ModConflict>, name: &str, id: &str, version: &str) -> usize {
+    let key_id = normalized_key(id);
+    let key_name = normalized_key(name);
+    let existing = mods.iter().position(|m| {
+        (!key_id.is_empty() && normalized_key(&m.id) == key_id)
+            || (key_id.is_empty() && !key_name.is_empty() && normalized_key(&m.name) == key_name)
+    });
+    if let Some(idx) = existing {
+        let m = &mut mods[idx];
+        if m.name.is_empty() && !name.is_empty() {
+            m.name = name.to_string();
+        }
+        if m.id.is_empty() && !id.is_empty() {
+            m.id = id.to_string();
+        }
+        if m.version.is_empty() && !version.is_empty() {
+            m.version = version.to_string();
+        }
+        idx
+    } else {
+        mods.push(ModConflict {
+            name: name.to_string(),
+            id: id.to_string(),
+            version: version.to_string(),
+            ..Default::default()
+        });
+        mods.len() - 1
+    }
+}
+
+fn strip_log_prefix(line: &str) -> &str {
+    let mut current = line.trim_end();
+    loop {
+        let trimmed = current.trim_start();
+        let Some(rest) = trimmed.strip_prefix('[') else {
+            break;
+        };
+        let Some(end) = rest.find("]: ") else {
+            break;
+        };
+        let head = &rest[..end];
+        let looks_like_prefix = head.contains('/')
+            || (!head.is_empty() && head.chars().all(|c| c.is_ascii_digit() || c == ':'));
+        if !looks_like_prefix {
+            break;
+        }
+        current = &rest[end + 3..];
+    }
+    current
+}
+
+/// Parses `'Name' (id) version rest` into name, id, version and the remainder.
+fn parse_mod_ref(text: &str) -> Option<(String, String, String, String)> {
+    let text = text.trim_start();
+    let rest = text.strip_prefix('\'')?;
+    let end_name = rest.find('\'')?;
+    let name = rest[..end_name].to_string();
+    let after_name = rest[end_name + 1..].trim_start();
+    let after_open = after_name.strip_prefix('(')?;
+    let end_id = after_open.find(')')?;
+    let id = after_open[..end_id].trim().to_string();
+    let after_id = after_open[end_id + 1..].trim_start();
+    let (version, tail) = match after_id.split_once(char::is_whitespace) {
+        Some((v, t)) => (v.trim().to_string(), t.trim().to_string()),
+        None => (after_id.trim().to_string(), String::new()),
+    };
+    Some((name, id, version, tail))
+}
+
+fn parse_compatibility_target(text: &str) -> CompatibilityTarget {
+    let text = text.trim().trim_end_matches(['.', '!']);
+    if let Some((target, rest)) = text.split_once(',') {
+        CompatibilityTarget {
+            target: target.trim().to_string(),
+            constraint: parse_constraint(rest.trim()),
+        }
+    } else if let Some((target, rest)) = text.split_once(char::is_whitespace) {
+        CompatibilityTarget {
+            target: target.trim().to_string(),
+            constraint: parse_constraint(rest.trim()),
+        }
+    } else {
+        CompatibilityTarget {
+            target: text.to_string(),
+            constraint: VersionConstraint::Any,
+        }
+    }
+}
+
+fn strip_prefix_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    if text.len() >= prefix.len()
+        && text.is_char_boundary(prefix.len())
+        && text[..prefix.len()].eq_ignore_ascii_case(prefix)
+    {
+        Some(&text[prefix.len()..])
+    } else {
+        None
+    }
+}
+
+fn strip_suffix_ci<'a>(text: &'a str, suffix: &str) -> Option<&'a str> {
+    if text.len() >= suffix.len()
+        && text.is_char_boundary(text.len() - suffix.len())
+        && text[text.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+    {
+        Some(&text[..text.len() - suffix.len()])
+    } else {
+        None
+    }
+}
+
+fn parse_bound(part: &str) -> (String, bool) {
+    let part = part.trim();
+    if let Some(v) = strip_suffix_ci(part, "(inclusive)") {
+        (v.trim().to_string(), true)
+    } else if let Some(v) = strip_suffix_ci(part, "(exclusive)") {
+        (v.trim().to_string(), false)
+    } else {
+        (part.to_string(), true)
+    }
+}
+
+fn parse_constraint(text: &str) -> VersionConstraint {
+    let text = text.trim().trim_end_matches(['.', '!', ',']).trim();
+    let lower = text.to_lowercase();
+    if lower == "any version" || lower == "any" {
+        return VersionConstraint::Any;
+    }
+    if let Some(rest) = strip_prefix_ci(text, "any version between ")
+        .or_else(|| strip_prefix_ci(text, "version between "))
+        && let Some((min_part, max_part)) = rest.split_once(" and ")
+    {
+        let (min, min_inclusive) = parse_bound(min_part);
+        let (max, max_inclusive) = parse_bound(max_part);
+        return VersionConstraint::Between {
+            min,
+            min_inclusive,
+            max,
+            max_inclusive,
+        };
+    }
+    if let Some(rest) = strip_prefix_ci(text, "any version ") {
+        return VersionConstraint::AtLeast(rest.trim().to_string());
+    }
+    if let Some(rest) = strip_prefix_ci(text, "version ") {
+        if let Some(v) = strip_suffix_ci(rest, " or later") {
+            return VersionConstraint::AtLeast(v.trim().to_string());
+        }
+        return VersionConstraint::Exact(rest.trim().to_string());
+    }
+    if let Some(rest) = strip_prefix_ci(text, "any ")
+        && let Some(v) = strip_suffix_ci(rest, " version")
+    {
+        let v = v.trim();
+        if v.eq_ignore_ascii_case("version") {
+            return VersionConstraint::Any;
+        }
+        return VersionConstraint::Series(v.to_string());
+    }
+    if let Some(v) = strip_suffix_ci(text, " or later") {
+        return VersionConstraint::AtLeast(v.trim().to_string());
+    }
+    let looks_version = !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_'));
+    if looks_version {
+        VersionConstraint::Exact(text.to_string())
+    } else {
+        VersionConstraint::Raw(text.to_string())
+    }
+}
+
+fn extract_actual(text: &str) -> (String, Option<String>) {
+    let lower = text.to_lowercase();
+    for marker in ["present: ", "installed: ", "found: "] {
+        if let Some(idx) = lower.find(marker) {
+            let actual = text[idx + marker.len()..]
+                .trim()
+                .trim_end_matches(['!', '.'])
+                .trim()
+                .to_string();
+            let before = text[..idx].trim().trim_end_matches(',').trim().to_string();
+            let actual = if actual.is_empty() {
+                None
+            } else {
+                Some(actual)
+            };
+            return (before, actual);
+        }
+    }
+    (text.trim().trim_end_matches('!').trim().to_string(), None)
+}
+
+fn parse_requirement(text: &str) -> ModRequirement {
+    let (before, actual) = extract_actual(text.trim());
+    let (condition, target_part) = match before.rfind(" of ") {
+        Some(idx) => (
+            before[..idx].trim().to_string(),
+            before[idx + 4..].trim().to_string(),
+        ),
+        None => (before, String::new()),
+    };
+    let target_part = strip_prefix_ci(&target_part, "mod ")
+        .unwrap_or(&target_part)
+        .trim();
+    let mut target_name = String::new();
+    let mut target_id = String::new();
+    if let Some(rest) = target_part.strip_prefix('\'')
+        && let Some(end) = rest.find('\'')
+    {
+        target_name = rest[..end].to_string();
+        let after = rest[end + 1..].trim();
+        if let Some(after_open) = after.strip_prefix('(')
+            && let Some(end_id) = after_open.find(')')
+        {
+            target_id = after_open[..end_id].trim().to_string();
+        }
+    }
+    if target_name.is_empty() {
+        target_name = target_part.trim_matches('\'').to_string();
+    }
+    if target_id.is_empty() {
+        target_id = target_name.to_lowercase();
+    }
+    let constraint = if condition.is_empty() {
+        VersionConstraint::Any
+    } else {
+        parse_constraint(&condition)
+    };
+    ModRequirement {
+        target_name,
+        target_id,
+        constraint,
+        actual,
+    }
+}
+
+fn parse_mod_resolution(lines: &[String]) -> Option<ModConflictReport> {
+    let mut mods: Vec<ModConflict> = Vec::new();
+    // 1 = solution list, 2 = "More details" list.
+    let mut section = 1u8;
+    let mut current_replace: Option<usize> = None;
+    let mut collecting_constraints = false;
+    for raw in lines {
+        let line = strip_log_prefix(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        let lower = line.to_lowercase();
+        if lower.starts_with("more details") {
+            section = 2;
+            current_replace = None;
+            collecting_constraints = false;
+            continue;
+        }
+        if lower.starts_with("a potential solution") {
+            section = 1;
+            current_replace = None;
+            collecting_constraints = false;
+            continue;
+        }
+        let Some(item) = line.strip_prefix("- ") else {
+            continue;
+        };
+        let item = item.trim();
+        if section == 2 {
+            if let Some(rest) = item.strip_prefix("Mod ")
+                && let Some((name, id, version, tail)) = parse_mod_ref(rest)
+            {
+                let idx = find_or_push_mod(&mut mods, &name, &id, &version);
+                if let Some(req_text) = tail.strip_prefix("requires ") {
+                    mods[idx].requirement = Some(parse_requirement(req_text));
+                }
+            }
+        } else if let Some(rest) = item.strip_prefix("Replace mod ") {
+            if let Some((name, id, version, tail)) = parse_mod_ref(rest) {
+                let idx = find_or_push_mod(&mut mods, &name, &id, &version);
+                current_replace = Some(idx);
+                collecting_constraints = false;
+                if let Some(action) = tail.strip_prefix("with ") {
+                    let action = action.trim();
+                    let compatible_part = [
+                        "that is compatible with:",
+                        "that is compatible with",
+                        "compatible with:",
+                        "compatible with",
+                    ]
+                    .iter()
+                    .find_map(|suffix| strip_suffix_ci(action, suffix));
+                    match compatible_part {
+                        Some(rest) => {
+                            collecting_constraints = true;
+                            let rest = rest.trim().trim_end_matches("that is").trim();
+                            if !rest.is_empty() {
+                                mods[idx].replacement = Some(parse_constraint(rest));
+                            }
+                        }
+                        None => {
+                            let constraint = parse_constraint(action);
+                            if matches!(constraint, VersionConstraint::Raw(_)) {
+                                mods[idx].suggestion = Some(action.to_string());
+                            } else {
+                                mods[idx].replacement = Some(constraint);
+                            }
+                        }
+                    }
+                }
+            }
+        } else if collecting_constraints {
+            if let Some(idx) = current_replace {
+                mods[idx]
+                    .compatible_with
+                    .push(parse_compatibility_target(item));
+            }
+        } else if let Some(rest) = item
+            .strip_prefix("Install mod ")
+            .or_else(|| item.strip_prefix("Remove mod "))
+            .or_else(|| item.strip_prefix("Upgrade mod "))
+            .or_else(|| item.strip_prefix("Update mod "))
+            && let Some((name, id, version, _)) = parse_mod_ref(rest)
+        {
+            let idx = find_or_push_mod(&mut mods, &name, &id, &version);
+            mods[idx].suggestion = Some(item.to_string());
+        }
+    }
+    mods.retain(|m| !m.name.is_empty() || !m.id.is_empty());
+    if mods.is_empty() {
+        None
+    } else {
+        Some(ModConflictReport { mods })
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum ExtractedError {
     None,
     ClassFile(String),
+    ModIncompatibility(Vec<String>),
     Block(Vec<String>),
 }
 
@@ -118,6 +631,8 @@ fn is_mod_incompatibility(line: &str) -> bool {
     let lower = line.to_lowercase();
     lower.contains("incompatible mods found")
         || lower.contains("some of your mods are incompatible with the game or each other")
+        || lower.contains("mod resolution failed")
+        || lower.contains("mod resolution encountered an incompatible mod set")
 }
 
 /// Mirrors the original error block rules: class-file version first, then a
@@ -140,7 +655,7 @@ fn extract_error_block(lines: &[String]) -> ExtractedError {
             .map(|l| (*l).to_string())
             .collect();
         if !block.is_empty() {
-            return ExtractedError::Block(block);
+            return ExtractedError::ModIncompatibility(block);
         }
     }
     let take: Vec<String> = cleaned.iter().take(2).map(|l| (*l).to_string()).collect();
@@ -156,21 +671,30 @@ fn format_exit_error(
     lang: Lang,
     java_name: &str,
     java_major: u32,
-) -> Vec<String> {
+) -> Vec<LaunchIssue> {
     let mut out = Vec::new();
     match capture.extract() {
         ExtractedError::None => return out,
         ExtractedError::ClassFile(_) => {
-            out.push(t_fmt(
+            out.push(LaunchIssue::Text(t_fmt(
                 lang,
                 "log_java_class_file_version",
                 &[java_name, &java_major.to_string()],
-            ));
+            )));
+        }
+        ExtractedError::ModIncompatibility(lines) => {
+            if let Some(report) = parse_mod_resolution(&lines) {
+                out.push(LaunchIssue::ModConflict(report));
+            } else {
+                out.extend(lines.into_iter().map(LaunchIssue::Text));
+            }
         }
         ExtractedError::Block(lines) => {
-            out.extend(lines);
-            out.push(t(lang, "log_server_config_problem").to_string());
-            out.push(t(lang, "log_memory_problem").to_string());
+            out.extend(lines.into_iter().map(LaunchIssue::Text));
+            out.push(LaunchIssue::Text(
+                t(lang, "log_server_config_problem").to_string(),
+            ));
+            out.push(LaunchIssue::Text(t(lang, "log_memory_problem").to_string()));
         }
     }
     out
@@ -442,7 +966,7 @@ impl ProcessManager {
         id: &str,
         pid: u32,
         code: Option<i32>,
-        error_lines: &[String],
+        error_lines: &[LaunchIssue],
         lang: Lang,
     ) -> Option<(bool, bool)> {
         let rt = self.runtimes.get_mut(id)?;
@@ -469,8 +993,10 @@ impl ProcessManager {
                     t_fmt(lang, "log_server_exited", &[&code_text])
                 ),
             );
-            for line in error_lines {
-                rt.console.push(LineKind::Error, format!("[ERROR] {line}"));
+            for issue in error_lines {
+                for line in issue.console_lines(lang) {
+                    rt.console.push(LineKind::Error, format!("[ERROR] {line}"));
+                }
             }
         }
         if had_error || failed {
@@ -1444,10 +1970,93 @@ mod tests {
         ];
         assert_eq!(
             extract_error_block(&lines),
-            ExtractedError::Block(vec![
+            ExtractedError::ModIncompatibility(vec![
                 "Incompatible mods found!".to_string(),
                 "A potential solution has been determined".to_string(),
             ])
+        );
+    }
+
+    #[test]
+    fn mod_incompatibility_block_is_parsed_into_structured_report() {
+        let lines = vec![
+            "[02:49:09] [main/ERROR]: Incompatible mods found!".to_string(),
+            "net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!".to_string(),
+            "A potential solution has been determined, this may resolve your problem:".to_string(),
+            "\t - Replace mod 'Simple Copper Pipes' (simple_copper_pipes) 2.2 with any version that is compatible with:".to_string(),
+            "\t\t - frozenlib, any version".to_string(),
+            "\t\t - minecraft 26.4.1".to_string(),
+            "\t - Replace mod 'GlitchCore' (glitchcore) 26.3.0.0.5 with version 26.3.0.0.7 or later.".to_string(),
+            "More details:".to_string(),
+            "\t - Mod 'BiomesOPlenty' (biomesoplenty) 26.3.0.0.33 requires version 26.3.0.0.7 or later of mod 'GlitchCore' (glitchcore), but only the wrong version is present: 26.3.0.0.5!".to_string(),
+            "\t - Mod 'Invisible Frames' (eg_invisible_frames) 2.3.1+26.3 requires any version between 26.3 (inclusive) and 26.4 (exclusive) of 'Minecraft' (minecraft), but only the wrong version is present: 26.4.1!".to_string(),
+            "\t - Mod 'Simple Copper Pipes' (simple_copper_pipes) 2.2 requires any 26.3.x version of 'Minecraft' (minecraft), but only the wrong version is present: 26.4.1!".to_string(),
+        ];
+        let report = parse_mod_resolution(&lines).expect("report");
+        assert_eq!(report.mods.len(), 4);
+        let pipes = report
+            .mods
+            .iter()
+            .find(|m| m.id == "simple_copper_pipes")
+            .unwrap();
+        assert_eq!(pipes.name, "Simple Copper Pipes");
+        assert_eq!(pipes.compatible_with.len(), 2);
+        assert_eq!(pipes.compatible_with[0].target, "frozenlib");
+        assert_eq!(pipes.compatible_with[0].constraint, VersionConstraint::Any);
+        assert_eq!(
+            pipes.compatible_with[1].constraint,
+            VersionConstraint::Exact("26.4.1".to_string())
+        );
+        let req = pipes.requirement.as_ref().unwrap();
+        assert_eq!(req.target_name, "Minecraft");
+        assert_eq!(
+            req.constraint,
+            VersionConstraint::Series("26.3.x".to_string())
+        );
+        assert_eq!(req.actual.as_deref(), Some("26.4.1"));
+
+        let glitch = report.mods.iter().find(|m| m.id == "glitchcore").unwrap();
+        assert_eq!(
+            glitch.replacement,
+            Some(VersionConstraint::AtLeast("26.3.0.0.7".to_string()))
+        );
+        assert!(
+            report
+                .replacement_text(glitch, Lang::En)
+                .unwrap()
+                .contains("26.3.0.0.7 or later")
+        );
+
+        let bop = report
+            .mods
+            .iter()
+            .find(|m| m.id == "biomesoplenty")
+            .unwrap();
+        let req = bop.requirement.as_ref().unwrap();
+        assert_eq!(req.target_id, "glitchcore");
+        assert_eq!(
+            req.constraint,
+            VersionConstraint::AtLeast("26.3.0.0.7".to_string())
+        );
+        assert_eq!(req.actual.as_deref(), Some("26.3.0.0.5"));
+
+        let frames = report
+            .mods
+            .iter()
+            .find(|m| m.id == "eg_invisible_frames")
+            .unwrap();
+        assert_eq!(
+            frames.requirement.as_ref().unwrap().constraint,
+            VersionConstraint::Between {
+                min: "26.3".to_string(),
+                min_inclusive: true,
+                max: "26.4".to_string(),
+                max_inclusive: false,
+            }
+        );
+        assert_eq!(
+            report.compatibility_text(&pipes.compatible_with[1], Lang::En),
+            "Minecraft 26.4.1"
         );
     }
 

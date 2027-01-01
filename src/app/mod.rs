@@ -62,7 +62,7 @@ pub struct Toast {
 pub struct LaunchError {
     pub title: String,
     pub message: String,
-    pub issues: Vec<String>,
+    pub issues: Vec<crate::process::LaunchIssue>,
 }
 
 pub struct ServerContextMenu {
@@ -871,6 +871,6 @@ impl Render for App {
             .children(self.create_modal_layer(window, cx))
             .children(self.toasts_layer(cx))
             .children(self.server_context_menu_layer(window, cx))
-            .children(self.modals_layer(cx))
+            .children(self.modals_layer(window, cx))
     }
 }

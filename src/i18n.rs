@@ -135,6 +135,20 @@ fn pair(key: &str) -> Option<(&'static str, &'static str)> {
             "Сервер \"{}\" сообщил о следующих ошибках:",
         ),
         "launch_error_more" => ("...and {} more in the console", "...и ещё {} в консоли"),
+        "mods_incompatible_count" => ("Incompatible mods: {}", "Несовместимые моды: {}"),
+        "mod_requires" => ("Requires {} {}", "Требуется {} {}"),
+        "mod_requires_found" => (
+            "Requires {} {} — found {}",
+            "Требуется {} {} — установлено {}",
+        ),
+        "mod_replace_compatible" => (
+            "Replace with a version compatible with:",
+            "Замените на версию, совместимую с:",
+        ),
+        "mod_replace_with" => ("Replace with: {}", "Замените на: {}"),
+        "mod_any_version" => ("any version", "любая версия"),
+        "mod_or_later" => ("{} or later", "{} или новее"),
+        "mod_any_series" => ("any {} version", "любая версия {}"),
 
         // Server actions / dialogs
         "delete_server_title" => ("Delete Server", "Удалить сервер"),
