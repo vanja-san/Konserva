@@ -112,7 +112,8 @@ pub fn find_launch_jar(dir: &Path) -> Option<PathBuf> {
     }
     names.sort_by_key(|n| n.to_lowercase());
 
-    for exact in ["server.jar", "fabric-server-launch.jar", "paper.jar"] {
+    // Fabric installs keep vanilla server.jar beside the launcher; prefer the launcher.
+    for exact in ["fabric-server-launch.jar", "paper.jar", "server.jar"] {
         if let Some(name) = names.iter().find(|n| n.eq_ignore_ascii_case(exact)) {
             return Some(dir.join(name));
         }
@@ -382,5 +383,20 @@ mod tests {
             Some("1.20.1".to_string())
         );
         assert_eq!(version_from_filename("server.jar"), None);
+    }
+
+    #[test]
+    fn fabric_launcher_wins_over_vanilla_server_jar() {
+        let dir = std::env::temp_dir().join(format!(
+            "konserva-launch-{}-{}",
+            std::process::id(),
+            chrono::Local::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("server.jar"), b"vanilla").unwrap();
+        fs::write(dir.join("fabric-server-launch.jar"), b"fabric").unwrap();
+        let jar = find_launch_jar(&dir).unwrap();
+        assert_eq!(jar.file_name().unwrap(), "fabric-server-launch.jar");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
